@@ -332,13 +332,13 @@ expects an artifact uploaded by a workflow and does not build anything itself.
 
 | Stage | What happens |
 | --- | --- |
-| Checkout | `actions/checkout@v4` fetches the repository. |
-| Set up Node.js | `actions/setup-node@v4` installs Node.js 22 and enables npm caching. |
+| Checkout | `actions/checkout@v7` fetches the repository. |
+| Set up Node.js | `actions/setup-node@v7` installs Node.js 22 and enables npm caching. |
 | Install dependencies | `npm ci` installs exactly what `package-lock.json` pins. |
 | Build | `npm run build` produces `dist/`. `base` is derived from `GITHUB_REPOSITORY`. |
-| Configure Pages | `actions/configure-pages@v5` prepares the Pages environment. |
-| Upload artifact | `actions/upload-pages-artifact@v3` uploads `dist/` as the Pages artifact. |
-| Deploy | `actions/deploy-pages@v4` publishes the artifact and exposes the site URL. |
+| Configure Pages | `actions/configure-pages@v6` prepares the Pages environment. |
+| Upload artifact | `actions/upload-pages-artifact@v5` uploads `dist/` as the Pages artifact. |
+| Deploy | `actions/deploy-pages@v5` publishes the artifact and exposes the site URL. |
 
 It requests the permissions the Pages deployment needs:
 
@@ -840,6 +840,14 @@ both at once.
    required, and the Pages source must be **GitHub Actions**.
 5. Workflow runs for pushes to a different branch than the one configured are simply not
    triggered; check `on.push.branches`.
+6. A run listed as **`startup_failure`** with zero jobs and no steps never reached a
+   runner: nothing in the project was executed. This is normally a GitHub-side problem —
+   check [githubstatus.com](https://www.githubstatus.com/) for an Actions or Pages
+   incident and re-run the workflow (**Re-run all jobs**) once it is resolved. Long
+   `Queued` periods before the failure point to the same cause.
+7. `Deploy` failing immediately with a Pages error means the repository has no Pages
+   site yet: set **Settings → Pages → Build and deployment → Source** to
+   **GitHub Actions** before the first run.
 
 ### GitHub Pages returns 404
 
