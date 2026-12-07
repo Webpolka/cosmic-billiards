@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1024, initial-scale=1">
+  <meta name="description" content="Cosmic Billiards — космическая аркадная игра в бильярд с реальной физикой.">
+  <title>Cosmic Billiards</title>
+  <link rel="icon" href="/assets/icons/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/assets/icons/favicon-16x16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#05060f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cosmic Billiards">
+</head>
+<body>
+  <canvas id="starfield" aria-hidden="true"></canvas>
+  <canvas id="meteors" aria-hidden="true"></canvas>
+
+  <main id="app">
+    <!-- Main menu -->
+    <section id="screen-menu" class="screen is-active" aria-label="Главное меню">
+      <div class="menu-inner">
+        <img class="menu-logo" src="/assets/images/alyona-logo.png" width="1024" height="683"
+             alt="Alyona Games" decoding="async">
+        <p class="eyebrow">Deep space arcade</p>
+        <h1 class="title">Cosmic <span>Billiards</span></h1>
+        <p class="tagline">Десять столов на орбите. Настоящая физика, точный прицел.</p>
+
+        <div class="menu-actions">
+          <button type="button" class="btn btn-primary" id="btn-play">Начать игру</button>
+          <button type="button" class="btn btn-ghost" id="btn-music" aria-pressed="true">Музыка: вкл</button>
+          <button type="button" class="btn btn-ghost" id="btn-sound" aria-pressed="true">Звук включён</button>
+        </div>
+
+        <div class="volume-row">
+          <label for="volume-slider">Громкость</label>
+          <input id="volume-slider" type="range" min="0" max="100" value="70" aria-label="Громкость">
+          <span id="volume-value">70%</span>
+        </div>
+
+        <p class="hint">ЛКМ — зафиксировать прицел · отвести мышь назад — сила · отпустить — удар</p>
+      </div>
+    </section>
+
+    <!-- Level select -->
+    <section id="screen-levels" class="screen" aria-label="Выбор уровня">
+      <header class="section-head">
+        <button type="button" class="btn btn-ghost" id="btn-levels-back">← В меню</button>
+        <div class="section-title">
+          <h2>Выбор уровня</h2>
+          <p class="section-sub" id="levels-collection">Коллекция «Дальний рубеж»</p>
+        </div>
+        <div class="stars-total"><span class="star-icon">★</span> <span id="total-stars">0</span> / 30</div>
+      </header>
+      <div class="level-grid" id="level-grid"></div>
+    </section>
+
+    <!-- Game -->
+    <section id="screen-game" class="screen" aria-label="Игра">
+      <header class="hud" id="hud">
+        <div class="hud-block hud-left">
+          <div class="hud-level">
+            <span class="hud-label">Уровень</span>
+            <strong id="hud-level">1</strong>
+          </div>
+          <div class="hud-name" id="hud-level-name">Orbital Gate</div>
+        </div>
+
+        <div class="hud-block hud-center">
+          <div class="hud-label">Осталось времени</div>
+          <div class="hud-timer" id="hud-timer">2:30</div>
+        </div>
+
+        <div class="hud-block hud-right">
+          <div class="hud-label">Шары на столе</div>
+          <div class="ball-tray" id="ball-tray"></div>
+        </div>
+
+        <div class="hud-actions">
+          <button type="button" class="btn btn-icon" id="btn-pause" title="Пауза" aria-label="Пауза">
+            <span class="icon-pause"></span>
+          </button>
+          <button type="button" class="btn btn-icon" id="btn-to-menu" title="В главное меню" aria-label="В главное меню">
+            <span class="icon-home"></span>
+          </button>
+        </div>
+      </header>
+
+      <div class="board" id="board">
+        <canvas id="table-canvas" aria-label="Игровой стол"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="overlay-card" id="overlay-card"></div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
