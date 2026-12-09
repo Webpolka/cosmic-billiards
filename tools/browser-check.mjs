@@ -56,6 +56,9 @@ class Cdp {
       expression,
       awaitPromise: true,
       returnByValue: true,
+      // Lets the page call gesture-gated APIs (Fullscreen, audio) the same way
+      // a real click would, so the browser checks exercise the real path.
+      userGesture: true,
     });
     if (result.exceptionDetails) {
       throw new Error(`page error: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
@@ -204,14 +207,16 @@ async function main() {
 
     const logo = await cdp.evaluate(`(() => {
       const img = document.querySelector('.menu-logo');
-      const menu = document.querySelector('.menu-inner').getBoundingClientRect();
+      const body = document.querySelector('.menu-body').getBoundingClientRect();
       const rect = img.getBoundingClientRect();
       return {
         loaded: img.complete && img.naturalWidth === 1024 && img.naturalHeight === 683,
-        ratio: rect.width / rect.height,
+        // Layout size, not the rotated bounding box: the logo is tilted 2.5°.
+        ratio: img.offsetWidth / img.offsetHeight,
         naturalRatio: img.naturalWidth / img.naturalHeight,
         width: rect.width,
-        menuFits: menu.top >= -1 && menu.bottom <= window.innerHeight + 1,
+        menuFits: body.top >= -1 && body.bottom <= window.innerHeight + 1,
+        pageFits: document.documentElement.scrollHeight <= window.innerHeight + 1,
       };
     })()`);
     check('логотип загружен из предоставленного файла', logo.loaded, JSON.stringify(logo));
@@ -219,6 +224,32 @@ async function main() {
       'логотип показан на стартовом экране без искажения пропорций',
       logo.ratio > 1.45 && logo.ratio < 1.55 && logo.width > 100 && logo.menuFits,
       JSON.stringify(logo),
+    );
+    check('главное меню помещается в окно без прокрутки', logo.pageFits, JSON.stringify(logo));
+
+    const languageBadge = await cdp.evaluate(`(() => {
+      const badges = [...document.querySelectorAll('.lang-badge')];
+      const menuBadge = document.querySelector('#screen-menu .lang-badge');
+      const rect = menuBadge.getBoundingClientRect();
+      const options = [...menuBadge.querySelectorAll('[data-lang]')];
+      return {
+        badges: badges.length,
+        bounded: options.length === 2,
+        pressed: options.filter((option) => option.getAttribute('aria-pressed') === 'true').map((option) => option.dataset.lang),
+        gapTop: rect.top,
+        gapRight: window.innerWidth - rect.right,
+        shared: menuBadge.contains(options[0]) && menuBadge.contains(options[1]),
+      };
+    })()`);
+    check(
+      'RU и EN находятся в одной плашке с выделенным активным языком',
+      languageBadge.bounded && languageBadge.shared && languageBadge.pressed.join() === 'ru',
+      JSON.stringify(languageBadge),
+    );
+    check(
+      'плашка языка отступает от верхнего и правого края',
+      languageBadge.gapTop >= 20 && languageBadge.gapRight >= 20,
+      JSON.stringify(languageBadge),
     );
 
     // --- Sound system -----------------------------------------------------
@@ -238,21 +269,26 @@ async function main() {
       music.fade = 1;
       music.start();
       music.start();
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       const playing = music.state;
-      music.index = 4;
+      music.index = music.tracks.length - 1;
       music.handleEnded();
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => setTimeout(resolve, 300));
       const wrapped = music.state;
       button.click();
       await new Promise((resolve) => setTimeout(resolve, 200));
-      const off = { ...music.state, stored: api.progress.data.audio.music, label: button.textContent };
+      const off = { ...music.state, stored: api.progress.data.audio.music, checked: button.getAttribute('aria-checked'), label: button.querySelector('.switch-state').textContent };
       button.click();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const on = { ...music.state, stored: api.progress.data.audio.music, label: button.textContent };
-      return { tracks: music.tracks.length, playing, wrapped, off, on };
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const on = { ...music.state, stored: api.progress.data.audio.music, checked: button.getAttribute('aria-checked'), label: button.querySelector('.switch-state').textContent };
+      return { tracks: music.tracks.length, playing, wrapped, off, on, sources: music.tracks.map((track) => track.src) };
     })()`);
-    check('загружено пять композиций', musicCheck.tracks === 5, JSON.stringify(musicCheck));
+    check(
+      'плейлист собран из шестнадцати CDN-треков',
+      musicCheck.tracks === 16
+        && musicCheck.sources.every((src) => src.includes('cdn.jsdelivr.net') && src.endsWith('.mp3')),
+      JSON.stringify(musicCheck.sources.slice(0, 2)),
+    );
     check(
       'музыка воспроизводится в одном экземпляре',
       musicCheck.playing.playing === true && musicCheck.playing.elements === 1,
@@ -264,67 +300,52 @@ async function main() {
       JSON.stringify(musicCheck.playing),
     );
     check(
-      'после пятой композиции играет первая',
-      musicCheck.wrapped.index === 0 && String(musicCheck.wrapped.track).includes('galactic-vibes'),
+      'после завершения трека выбирается другая композиция',
+      musicCheck.wrapped.index !== 15 && musicCheck.wrapped.playing === true,
       JSON.stringify(musicCheck.wrapped),
     );
     check(
-      'кнопка «Музыка» выключает звук и сохраняет настройку',
-      musicCheck.off.stored === false && musicCheck.off.playing === false && musicCheck.off.label.includes('выкл'),
+      'переключатель музыки выключает звук и сохраняет настройку',
+      musicCheck.off.stored === false && musicCheck.off.playing === false
+        && musicCheck.off.checked === 'false' && musicCheck.off.label.toLowerCase().includes('выкл'),
       JSON.stringify(musicCheck.off),
     );
     check(
-      'кнопка «Музыка» включает звук обратно',
-      musicCheck.on.stored === true && musicCheck.on.playing === true && musicCheck.on.label.includes('вкл'),
+      'переключатель музыки включает звук обратно',
+      musicCheck.on.stored === true && musicCheck.on.playing === true
+        && musicCheck.on.checked === 'true' && musicCheck.on.label.toLowerCase().includes('вкл'),
       JSON.stringify(musicCheck.on),
     );
 
-    const sharedVolume = await cdp.evaluate(`(() => {
+    // --- Independent volume buses ----------------------------------------
+    const buses = await cdp.evaluate(`(() => {
       const api = window.__cosmicBilliards;
-      const slider = document.getElementById('volume-slider');
-      slider.value = '50';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-      api.music.fade = 1;
-      api.music.applyVolume();
-      return {
-        master: api.audio.master.gain.value,
-        musicBus: api.audio.musicGain.gain.value,
-        applied: api.music.appliedGain,
-        trim: api.music.volume,
-        routed: api.music.routed,
-        element: api.music.audio.volume,
-      };
-    })()`);
-    check(
-      'общий регулятор громкости управляет музыкой и эффектами',
-      Math.abs(sharedVolume.master - 0.5) < 0.01
-        && Math.abs(sharedVolume.musicBus - 0.5) < 0.01
-        && Math.abs(sharedVolume.applied - 0.5) < 0.01
-        && Math.abs(sharedVolume.trim - 0.5) < 0.01
-        && sharedVolume.routed === true
-        && Math.abs(sharedVolume.element - 1) < 0.01,
-      JSON.stringify(sharedVolume),
-    );
-
-    // --- Loudness chain ---------------------------------------------------
-    const gainChain = await cdp.evaluate(`(() => {
-      const api = window.__cosmicBilliards;
-      const slider = document.getElementById('volume-slider');
-      const read = (value) => {
+      const sfx = document.getElementById('sfx-volume');
+      const musicSlider = document.getElementById('music-volume');
+      const set = (slider, value) => {
         slider.value = String(value);
         slider.dispatchEvent(new Event('input', { bubbles: true }));
         api.music.fade = 1;
         api.music.applyVolume();
-        return {
-          master: api.audio.master.gain.value,
-          music: api.audio.musicGain.gain.value,
-          applied: api.music.appliedGain,
-          element: api.music.audio.volume,
-        };
       };
-      const silent = read(0);
-      const half = read(50);
-      const full = read(100);
+      const read = (slider) => ({
+        master: api.audio.master.gain.value,
+        music: api.audio.musicGain.gain.value,
+        applied: api.music.appliedGain,
+        element: api.music.audio.volume,
+        label: slider.closest('.setting').querySelector('.slider-value').textContent,
+      });
+      set(musicSlider, 100);
+      set(sfx, 50);
+      const sfxHalf = { ...read(sfx), stored: api.progress.data.audio.volume };
+      set(sfx, 0);
+      const sfxSilent = read(sfx);
+      set(sfx, 100);
+      set(musicSlider, 35);
+      const musicLow = { ...read(musicSlider), stored: api.progress.data.audio.musicVolume };
+      set(musicSlider, 0);
+      const musicSilent = read(musicSlider);
+      set(musicSlider, 100);
       const nodes = {
         outputGain: api.audio.output.gain.value,
         threshold: api.audio.compressor.threshold.value,
@@ -332,66 +353,78 @@ async function main() {
         limiterThreshold: api.audio.limiter.threshold.value,
         limiterRatio: api.audio.limiter.ratio.value,
         routed: api.music.routed,
+        element: api.music.audio.volume,
       };
       api.audio.setMuted(true);
       const muted = { effects: api.audio.master.gain.value, music: api.audio.musicGain.gain.value };
       api.audio.setMuted(false);
-      read(70);
-      return { silent, half, full, nodes, muted };
+      set(sfx, 35);
+      set(musicSlider, 70);
+      return { sfxHalf, sfxSilent, musicLow, musicSilent, nodes, muted };
     })()`);
     check(
-      'громкость 0% — полная тишина на обеих шинах',
-      gainChain.silent.master === 0 && gainChain.silent.music === 0 && gainChain.silent.applied === 0,
-      JSON.stringify(gainChain.silent),
+      'регулятор эффектов управляет только шиной эффектов',
+      Math.abs(buses.sfxHalf.master - 0.5) < 0.01 && Math.abs(buses.sfxHalf.stored - 0.5) < 1e-6
+        && Math.abs(buses.sfxHalf.music - 1) < 0.01 && buses.sfxHalf.label === '50%',
+      JSON.stringify(buses.sfxHalf),
     );
     check(
-      'громкость 50% и 100% линейно доходят до шин',
-      Math.abs(gainChain.half.master - 0.5) < 1e-6
-        && Math.abs(gainChain.half.music - 0.5) < 1e-6
-        && Math.abs(gainChain.full.master - 1) < 1e-6
-        && Math.abs(gainChain.full.music - 1) < 1e-6,
-      JSON.stringify({ half: gainChain.half, full: gainChain.full }),
+      '0% эффектов — тишина эффектов, музыка не тронута',
+      buses.sfxSilent.master === 0 && buses.sfxSilent.music > 0.5,
+      JSON.stringify(buses.sfxSilent),
     );
     check(
-      'музыка усилена Web Audio GainNode, element.volume не режет до 50%',
-      gainChain.nodes.routed === true
-        && gainChain.full.element === 1
-        && gainChain.silent.element === 1
-        && gainChain.nodes.outputGain > 1,
-      JSON.stringify(gainChain.nodes),
+      'регулятор музыки управляет только музыкальной шиной',
+      Math.abs(buses.musicLow.music - 0.35) < 0.01 && Math.abs(buses.musicLow.master - 1) < 0.01
+        && Math.abs(buses.musicLow.stored - 0.35) < 1e-6 && buses.musicLow.label === '35%',
+      JSON.stringify(buses.musicLow),
+    );
+    check(
+      '0% музыки — музыкальная шина в нуле',
+      buses.musicSilent.music === 0 && buses.musicSilent.applied === 0,
+      JSON.stringify(buses.musicSilent),
+    );
+    check(
+      'музыка усилена Web Audio GainNode, element.volume остаётся 1',
+      buses.nodes.routed === true && buses.nodes.element === 1 && buses.nodes.outputGain > 1,
+      JSON.stringify(buses.nodes),
     );
     check(
       'компрессор и финальный лимитер не дают клиппинга',
-      gainChain.nodes.threshold <= -8 && gainChain.nodes.ratio >= 6
-        && gainChain.nodes.limiterThreshold <= -2 && gainChain.nodes.limiterRatio >= 15,
-      JSON.stringify(gainChain.nodes),
+      buses.nodes.threshold <= -8 && buses.nodes.ratio >= 6
+        && buses.nodes.limiterThreshold <= -2 && buses.nodes.limiterRatio >= 15,
+      JSON.stringify(buses.nodes),
     );
     check(
       'выключение эффектов не глушит музыку',
-      gainChain.muted.effects === 0 && gainChain.muted.music > 0.5,
-      JSON.stringify(gainChain.muted),
+      buses.muted.effects === 0 && buses.muted.music > 0.5,
+      JSON.stringify(buses.muted),
     );
 
-    const decodedTracks = await cdp.evaluate(`(async () => {
+    const playlist = await cdp.evaluate(`(async () => {
       const api = window.__cosmicBilliards;
       api.audio.unlock();
       const context = api.audio.context;
       const out = [];
       for (const track of api.music.tracks) {
-        try {
-          const response = await fetch(new URL(track.src, document.baseURI));
-          const buffer = await context.decodeAudioData(await response.arrayBuffer());
-          out.push({ title: track.title, duration: Math.round(buffer.duration) });
-        } catch (error) {
-          out.push({ title: track.title, error: String(error) });
-        }
+        const response = await fetch(track.src, { method: 'HEAD' });
+        out.push({
+          ok: response.ok,
+          type: response.headers.get('content-type') || '',
+          size: Number(response.headers.get('content-length') || 0),
+        });
       }
-      return out;
+      const first = api.music.tracks[0];
+      const response = await fetch(first.src);
+      const buffer = await context.decodeAudioData(await response.arrayBuffer());
+      return { out, duration: Math.round(buffer.duration) };
     })()`);
     check(
-      'все пять композиций декодируются браузером',
-      decodedTracks.length === 5 && decodedTracks.every((track) => track.duration > 20),
-      JSON.stringify(decodedTracks),
+      'все CDN-треки доступны, а плейлист декодируется браузером',
+      playlist.out.length === 16
+        && playlist.out.every((track) => track.ok && track.type.startsWith('audio/') && track.size > 500_000)
+        && playlist.duration > 20,
+      JSON.stringify({ duration: playlist.duration, sample: playlist.out.slice(0, 2) }),
     );
 
     // --- Living starfield -------------------------------------------------
@@ -445,28 +478,37 @@ async function main() {
     await cdp.evaluate('window.__cosmicBilliards.starfield.shootingStars.length = 0');
 
     // --- Level select -----------------------------------------------------
-    await cdp.evaluate('document.getElementById("btn-play").click()');
+    await cdp.evaluate('document.getElementById("btn-campaign").click()');
     await sleep(700);
     check(
-      'кнопка «Начать игру» открывает выбор уровня',
+      'кнопка «Кампания» открывает выбор стола',
       await cdp.evaluate('document.getElementById("screen-levels").classList.contains("is-active")'),
     );
     const cards = await cdp.evaluate('document.querySelectorAll(".level-card").length');
-    check('в сетке 10 уровней', cards === 10, `found ${cards}`);
+    check('в сетке 20 столов кампании', cards === 20, `found ${cards}`);
 
     const collection = await cdp.evaluate(`(() => ({
       labels: [...document.querySelectorAll('.level-card')].map(c => c.getAttribute('aria-label')),
+      sub: document.getElementById('levels-collection').textContent,
+      totalMax: document.getElementById('total-stars-max').textContent,
+      lockedLabels: [...document.querySelectorAll('.level-card.is-locked')].map(c => c.getAttribute('aria-label')),
     }))()`);
     check(
-      'в выборе уровней новая коллекция, а не классическая',
-      collection.labels.length === 10
-        && collection.labels[0].includes('Star Terminal')
-        && !collection.labels.some((label) => label.includes('Orbital Gate')),
-      JSON.stringify(collection.labels.slice(0, 3)),
+      'выбор стола показывает все 20 столов кампании',
+      collection.labels.length === 20
+        && collection.labels[0].includes('Orbital Gate')
+        && collection.labels[10].includes('закрыт')
+        && collection.sub.includes('Кампания') && collection.sub.includes('20') && collection.totalMax === '60',
+      JSON.stringify({ first: collection.labels[0], eleventh: collection.labels[10], sub: collection.sub }),
     );
 
     const locked = await cdp.evaluate('document.querySelectorAll(".level-card.is-locked").length');
-    check('закрыты 9 уровней из 10', locked === 9, `found ${locked}`);
+    check('закрыты 19 столов из 20', locked === 19, `found ${locked}`);
+    check(
+      'закрытые столы подписаны и не раскрывают название',
+      collection.lockedLabels.every((label) => label.includes('закрыт')) && !collection.lockedLabels.some((label) => label.includes('Star Terminal')),
+      JSON.stringify(collection.lockedLabels.slice(0, 2)),
+    );
 
     // Clicking a locked card must not start it.
     await cdp.evaluate('document.querySelectorAll(".level-card")[5].click()');
@@ -476,40 +518,76 @@ async function main() {
       await cdp.evaluate('window.__cosmicBilliards.state.screen === "levels"'),
     );
 
-    // Back to the menu, and the sound toggle.
+    // Back to the menu.
     await cdp.evaluate('document.getElementById("btn-levels-back").click()');
-    await sleep(250);
+    await sleep(300);
     check(
       'кнопка «В меню» на экране выбора уровня работает',
       await cdp.evaluate('document.getElementById("screen-menu").classList.contains("is-active")'),
     );
 
+    // --- Settings screen --------------------------------------------------
+    await cdp.evaluate('document.getElementById("btn-settings").click()');
+    await sleep(450);
+    const settingsShape = await cdp.evaluate(`(() => ({
+      active: document.getElementById('screen-settings').classList.contains('is-active'),
+      title: document.getElementById('settings-title').textContent,
+      switches: document.querySelectorAll('#screen-settings .switch').length,
+      sliders: document.querySelectorAll('#screen-settings input[type=range]').length,
+      langOptions: document.querySelectorAll('#screen-settings [data-lang]').length,
+      scrolls: document.getElementById('screen-settings').scrollHeight <= document.getElementById('screen-settings').clientHeight + 1,
+    }))()`);
+    check(
+      'экран настроек открывается и содержит тумблеры, регуляторы и язык',
+      settingsShape.active && settingsShape.title === 'Настройки'
+        && settingsShape.switches === 3 && settingsShape.sliders === 2 && settingsShape.langOptions === 2,
+      JSON.stringify(settingsShape),
+    );
+
     const soundToggle = await cdp.evaluate(`(() => {
       const button = document.getElementById('btn-sound');
       button.click();
-      const off = { muted: window.__cosmicBilliards.progress.data.audio.muted, label: button.textContent };
+      const off = { muted: window.__cosmicBilliards.progress.data.audio.muted, checked: button.getAttribute('aria-checked'), label: button.querySelector('.switch-state').textContent, gain: window.__cosmicBilliards.audio.master.gain.value };
       button.click();
-      const on = { muted: window.__cosmicBilliards.progress.data.audio.muted, label: button.textContent };
+      const on = { muted: window.__cosmicBilliards.progress.data.audio.muted, checked: button.getAttribute('aria-checked'), label: button.querySelector('.switch-state').textContent, gain: window.__cosmicBilliards.audio.master.gain.value };
       return { off, on };
     })()`);
-    check('кнопка звука выключает звук', soundToggle.off.muted === true, JSON.stringify(soundToggle));
-    check('кнопка звука включает звук обратно', soundToggle.on.muted === false, JSON.stringify(soundToggle));
+    check(
+      'тумблер эффектов выключает звук и показывает OFF',
+      soundToggle.off.muted === true && soundToggle.off.checked === 'false'
+        && soundToggle.off.label.toLowerCase() === 'выкл' && soundToggle.off.gain === 0,
+      JSON.stringify(soundToggle.off),
+    );
+    check(
+      'тумблер эффектов включает звук и показывает ON',
+      soundToggle.on.muted === false && soundToggle.on.checked === 'true'
+        && soundToggle.on.label.toLowerCase() === 'вкл' && soundToggle.on.gain > 0,
+      JSON.stringify(soundToggle.on),
+    );
 
     const volume = await cdp.evaluate(`(() => {
-      const slider = document.getElementById('volume-slider');
+      const slider = document.getElementById('sfx-volume');
       slider.value = '35';
       slider.dispatchEvent(new Event('input', { bubbles: true }));
       return {
         stored: window.__cosmicBilliards.progress.data.audio.volume,
-        label: document.getElementById('volume-value').textContent,
+        label: document.getElementById('sfx-volume-value').textContent,
+        fill: slider.style.getPropertyValue('--fill'),
         master: Math.round(window.__cosmicBilliards.audio.master.gain.value * 100),
       };
     })()`);
-    check('слайдер громкости меняет громкость', Math.abs(volume.stored - 0.35) < 1e-6 && volume.label === '35%', JSON.stringify(volume));
-    check('громкость применена к мастер-шине', Math.abs(volume.master - 35) <= 1, JSON.stringify(volume));
+    check('слайдер эффектов меняет громкость и подпись', Math.abs(volume.stored - 0.35) < 1e-6 && volume.label === '35%' && volume.fill === '35%', JSON.stringify(volume));
+    check('громкость эффектов применена к мастер-шине', Math.abs(volume.master - 35) <= 1, JSON.stringify(volume));
 
-    await cdp.evaluate('document.getElementById("btn-play").click()');
+    await cdp.evaluate('document.getElementById("btn-settings-done").click()');
     await sleep(400);
+    check(
+      'кнопка возврата из настроек, открытых из меню, ведёт в меню',
+      await cdp.evaluate('document.getElementById("screen-menu").classList.contains("is-active")'),
+    );
+
+    await cdp.evaluate('document.getElementById("btn-campaign").click()');
+    await sleep(500);
 
     // --- Start level 1 by clicking the first card -------------------------
     await cdp.evaluate('document.querySelectorAll(".level-card")[0].click()');
@@ -798,6 +876,102 @@ async function main() {
     const pausedTime = await cdp.evaluate('window.__cosmicBilliards.state.session.timeLeft');
     check('на паузе таймер стоит', Math.abs(pausedTime - pausedState.time) < 0.001, `${pausedState.time} -> ${pausedTime}`);
 
+    // Settings opened from the pause menu must return to the pause menu.
+    await cdp.evaluate(`[...document.querySelectorAll('#overlay-card .btn')].find(b => b.textContent === 'Настройки').click()`);
+    await sleep(450);
+    const pauseSettings = await cdp.evaluate(`(() => ({
+      settings: document.getElementById('screen-settings').classList.contains('is-active'),
+      game: document.getElementById('screen-game').classList.contains('is-active'),
+      overlay: !document.getElementById('overlay').hidden,
+      session: window.__cosmicBilliards.state.session.state,
+    }))()`);
+    check(
+      'настройки открываются из паузы без потери паузы',
+      pauseSettings.settings && !pauseSettings.game && !pauseSettings.overlay && pauseSettings.session === 'paused',
+      JSON.stringify(pauseSettings),
+    );
+
+    const fullscreen = await cdp.evaluate(`(async () => {
+      const api = window.__cosmicBilliards;
+      const supported = typeof document.documentElement.requestFullscreen === 'function';
+      if (!supported) return { supported };
+      const read = () => ({
+        full: Boolean(document.fullscreenElement),
+        hud: document.getElementById('btn-fullscreen-hud').getAttribute('aria-pressed'),
+        settings: document.getElementById('btn-fullscreen').getAttribute('aria-checked'),
+        canvasBottom: Math.round(document.getElementById('table-canvas').getBoundingClientRect().bottom),
+        viewport: window.innerHeight,
+      });
+      const errors = [];
+      try { await api.toggleFullscreen(); } catch (error) { errors.push(String(error)); }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const on = read();
+      try { await api.toggleFullscreen(); } catch (error) { errors.push(String(error)); }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const off = read();
+      return { supported, on, off, errors };
+    })()`);
+    check(
+      'Fullscreen включается и выключается, оба элемента синхронизированы',
+      !fullscreen.supported
+        || (fullscreen.on.full && fullscreen.on.hud === 'true' && fullscreen.on.settings === 'true'
+          && !fullscreen.off.full && fullscreen.off.hud === 'false' && fullscreen.off.settings === 'false'
+          && fullscreen.errors.length === 0),
+      JSON.stringify(fullscreen),
+    );
+    check(
+      'после Fullscreen стол остаётся внутри видимой области',
+      !fullscreen.supported || fullscreen.on.canvasBottom <= fullscreen.on.viewport + 1,
+      JSON.stringify(fullscreen.on),
+    );
+
+    // Language switching from the settings screen updates copy immediately.
+    await cdp.evaluate('document.querySelector("#screen-settings [data-lang=en]").click()');
+    await sleep(350);
+    const english = await cdp.evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      title: document.getElementById('settings-title').textContent,
+      sound: document.querySelector('#screen-settings [data-i18n=sound]').textContent,
+      fullscreen: document.querySelector('#screen-settings [data-i18n=fullscreen]').textContent,
+      stored: window.__cosmicBilliards.progress.data.language,
+      active: document.querySelector('#screen-settings [data-lang=en]').getAttribute('aria-pressed'),
+      text: document.getElementById('screen-settings').innerText,
+    }))()`);
+    check(
+      'английский язык применяется сразу и сохраняется',
+      english.lang === 'en' && english.title === 'Settings' && english.sound === 'Sound effects'
+        && english.fullscreen === 'Fullscreen mode' && english.stored === 'en' && english.active === 'true',
+      JSON.stringify(english),
+    );
+    check(
+      'на английском экране настроек не осталось русских надписей',
+      !/[А-Яа-яЁё]/.test(english.text),
+      english.text.replace(/\s+/g, ' ').slice(0, 300),
+    );
+    await cdp.evaluate('document.querySelector("#screen-settings [data-lang=ru]").click()');
+    await sleep(350);
+    check(
+      'русский язык возвращается без остатка английских подписей',
+      await cdp.evaluate(`document.documentElement.lang === 'ru' && document.getElementById('settings-title').textContent === 'Настройки' && document.querySelector('#screen-settings [data-i18n=sound]').textContent === 'Звуковые эффекты'`),
+    );
+
+    await cdp.evaluate('document.getElementById("btn-settings-done").click()');
+    await sleep(500);
+    const backToPause = await cdp.evaluate(`(() => ({
+      game: document.getElementById('screen-game').classList.contains('is-active'),
+      settings: document.getElementById('screen-settings').classList.contains('is-active'),
+      overlay: !document.getElementById('overlay').hidden,
+      kind: document.getElementById('overlay').dataset.kind,
+      session: window.__cosmicBilliards.state.session.state,
+      title: document.querySelector('#overlay-card h3')?.textContent ?? '',
+    }))()`);
+    check(
+      'настройки из паузы возвращают именно в меню паузы',
+      backToPause.game && !backToPause.settings && backToPause.overlay
+        && backToPause.kind === 'pause' && backToPause.session === 'paused' && backToPause.title === 'Пауза',
+      JSON.stringify(backToPause),
+    );
+
     await cdp.evaluate(`[...document.querySelectorAll('#overlay-card .btn')].find(b => b.textContent.includes('Продолжить')).click()`);
     await sleep(350);
     const resumed = await cdp.evaluate(`(() => {
@@ -808,6 +982,46 @@ async function main() {
 
     const resumedTime = await cdp.evaluate('window.__advance(0.5), window.__cosmicBilliards.state.session.timeLeft');
     check('после снятия паузы таймер идёт', resumedTime < pausedTime, `${pausedTime} -> ${resumedTime}`);
+
+    // --- Fullscreen from the in-game toolbar ------------------------------
+    const hudFullscreen = await cdp.evaluate(`(async () => {
+      const api = window.__cosmicBilliards;
+      const enabled = typeof document.documentElement.requestFullscreen === 'function';
+      if (!enabled) return { enabled };
+      const read = () => {
+        const canvas = document.getElementById('table-canvas').getBoundingClientRect();
+        return {
+          full: Boolean(document.fullscreenElement),
+          pressed: document.getElementById('btn-fullscreen-hud').getAttribute('aria-pressed'),
+          settings: document.getElementById('btn-fullscreen').getAttribute('aria-checked'),
+          canvas: [Math.round(canvas.width), Math.round(canvas.height), Math.round(canvas.bottom)],
+          viewport: [window.innerWidth, window.innerHeight],
+          scroll: document.documentElement.scrollHeight,
+        };
+      };
+      document.getElementById('btn-fullscreen-hud').click();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const on = read();
+      document.getElementById('btn-fullscreen-hud').click();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const off = read();
+      return { enabled, on, off };
+    })()`);
+    check(
+      'кнопка Fullscreen в верхней панели включает и выключает режим',
+      !hudFullscreen.enabled
+        || (hudFullscreen.on.full && hudFullscreen.on.pressed === 'true' && hudFullscreen.on.settings === 'true'
+          && !hudFullscreen.off.full && hudFullscreen.off.pressed === 'false' && hudFullscreen.off.settings === 'false'),
+      JSON.stringify(hudFullscreen),
+    );
+    check(
+      'стол пересчитывается и помещается после включения Fullscreen',
+      !hudFullscreen.enabled
+        || (hudFullscreen.on.canvas[0] > 0 && hudFullscreen.on.canvas[1] > 0
+          && hudFullscreen.on.canvas[2] <= hudFullscreen.on.viewport[1] + 1
+          && hudFullscreen.on.scroll <= hudFullscreen.on.viewport[1] + 1),
+      JSON.stringify(hudFullscreen.on),
+    );
 
     // --- Return to menu ---------------------------------------------------
     await cdp.evaluate('document.getElementById("btn-to-menu").click()');
@@ -868,22 +1082,57 @@ async function main() {
     check('показан экран поражения', loseFlow.title.includes('Время'), JSON.stringify(loseFlow));
     check('на поражении есть повтор и выход', loseFlow.buttons.length === 2, JSON.stringify(loseFlow));
 
-    // --- Progress survives a reload ---------------------------------------
+    // --- Progress and language survive a reload ---------------------------
     await cdp.evaluate('document.querySelector("#overlay-card .btn").click()');
     await sleep(200);
+    await cdp.evaluate('window.__cosmicBilliards.setLanguage("en")');
+    await sleep(300);
+    const englishMenu = await cdp.evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      play: document.getElementById('btn-play').textContent.trim(),
+      stored: window.__cosmicBilliards.progress.data.language,
+      text: document.getElementById('screen-menu').innerText,
+    }))()`);
+    check(
+      'английский язык применяется на главном экране',
+      englishMenu.lang === 'en' && englishMenu.play === 'Quick play' && englishMenu.stored === 'en',
+      JSON.stringify(englishMenu),
+    );
+    check(
+      'на английском главном меню не осталось русских надписей',
+      !/[А-Яа-яЁё]/.test(englishMenu.text),
+      englishMenu.text.replace(/\s+/g, ' ').slice(0, 300),
+    );
     await cdp.send('Page.reload', { ignoreCache: false });
     await sleep(1800);
     const persisted = await cdp.evaluate(`(() => ({
       unlocked: window.__cosmicBilliards.progress.data.unlocked,
       stars: window.__cosmicBilliards.progress.levelStats(1).stars,
+      muted: window.__cosmicBilliards.progress.data.audio.muted,
+      sfx: window.__cosmicBilliards.progress.data.audio.volume,
+      music: window.__cosmicBilliards.progress.data.audio.music,
+      lang: document.documentElement.lang,
+      play: document.getElementById('btn-play').textContent.trim(),
     }))()`);
     check('прогресс восстанавливается после перезагрузки', persisted.unlocked >= 2 && persisted.stars >= 1, JSON.stringify(persisted));
+    check(
+      'выбранный язык сохраняется после перезагрузки',
+      persisted.lang === 'en' && persisted.play === 'Quick play',
+      JSON.stringify({ lang: persisted.lang, play: persisted.play }),
+    );
+    await cdp.evaluate('window.__cosmicBilliards.setLanguage("ru")');
+    await sleep(300);
+    check(
+      'настройки звука переживают перезагрузку',
+      persisted.muted === false && Math.abs(persisted.sfx - 0.35) < 1e-6 && persisted.music === true,
+      JSON.stringify(persisted),
+    );
 
     // --- All levels load and render ---------------------------------------
     const allLevels = await cdp.evaluate(`(async () => {
       const api = window.__cosmicBilliards;
       const out = [];
-      for (let id = 1; id <= 10; id++) {
+      for (let id = 1; id <= 20; id++) {
         api.startLevel(id);
         await new Promise(r => setTimeout(r, 60));
         const s = api.state.session;
@@ -901,15 +1150,15 @@ async function main() {
       }
       return out;
     })()`);
-    check('все 10 уровней запускаются', allLevels.every((lv) => lv.ok && lv.cue && lv.balls > 0), JSON.stringify(allLevels.slice(0, 2)));
+    check('все 20 уровней запускаются', allLevels.length === 20 && allLevels.every((lv) => lv.ok && lv.cue && lv.balls > 0), JSON.stringify(allLevels.slice(0, 2)));
     check(
       'у всех новых столов не прямоугольный контур',
-      allLevels.every((lv) => lv.outlineVertices > 4),
+      allLevels.filter((lv) => lv.id > 10).every((lv) => lv.outlineVertices > 4),
       JSON.stringify(allLevels.map((lv) => [lv.id, lv.outlineVertices])),
     );
     check(
       'лузы новых столов в 1.5–1.8 диаметра шара',
-      allLevels.every((lv) => lv.pocketDiameter >= 36 && lv.pocketDiameter <= 43.2),
+      allLevels.filter((lv) => lv.id > 10).every((lv) => lv.pocketDiameter >= 36 && lv.pocketDiameter <= 43.2),
       JSON.stringify(allLevels.map((lv) => [lv.id, lv.pocketDiameter])),
     );
     check(
@@ -994,14 +1243,14 @@ async function main() {
     const cachedRelative = pwa.cached.map((path) =>
       path.startsWith(pwa.basePath) ? path.slice(pwa.basePath.length) : path);
     check(
-      'кэш содержит оболочку, собранные бандлы, иконки и все треки',
+      'кэш содержит оболочку, собранные бандлы, иконки и логотип',
       /^cosmic-billiards-v\d+$/.test(pwa.cacheName ?? '')
-        && cachedRelative.length >= 15
+        && cachedRelative.length >= 10
         && ['index.html', 'manifest.webmanifest'].every((file) => cachedRelative.includes(file))
         && cachedRelative.some((file) => file.startsWith('assets/') && file.endsWith('.js'))
         && cachedRelative.some((file) => file.startsWith('assets/') && file.endsWith('.css'))
         && !cachedRelative.some((file) => file.startsWith('src/'))
-        && cachedRelative.filter((file) => file.endsWith('.ogg')).length === 5
+        && cachedRelative.filter((file) => file.endsWith('.ogg')).length === 0
         && cachedRelative.filter((file) => file.startsWith('assets/icons/')).length >= 6
         && cachedRelative.includes('assets/images/alyona-logo.png'),
       JSON.stringify({ cacheName: pwa.cacheName, count: pwa.cached.length, basePath: pwa.basePath, cached: pwa.cached }),
@@ -1014,67 +1263,145 @@ async function main() {
       JSON.stringify(appManifest.errors),
     );
 
-    // --- Menu at a smaller viewport --------------------------------------
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 1024, height: 600, deviceScaleFactor: 1, mobile: false,
-    });
-    await sleep(500);
+    // --- The table fits the visible area at every desktop size -----------
+    await cdp.evaluate('window.__cosmicBilliards.startLevel(1)');
+    await sleep(600);
+    for (const [width, height] of [[1440, 900], [1280, 720], [1024, 600], [768, 600]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await sleep(450);
+      const fit = await cdp.evaluate(`(() => {
+        const canvas = document.getElementById('table-canvas').getBoundingClientRect();
+        const hud = document.querySelector('.hud').getBoundingClientRect();
+        const box = (selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+        };
+        return {
+          inner: [window.innerWidth, window.innerHeight],
+          scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+          canvas: [Math.round(canvas.width), Math.round(canvas.height), Math.round(canvas.top), Math.round(canvas.bottom)],
+          hudBottom: Math.round(hud.bottom),
+          overlay: !document.getElementById('overlay').hidden,
+          hudBoxes: {
+            table: box('.hud-table'),
+            timer: box('.hud-timer-block'),
+            balls: box('.hud-balls'),
+            actions: box('.hud-actions'),
+          },
+        };
+      })()`);
+      const intersects = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const { table, timer, balls, actions } = fit.hudBoxes;
+      check(
+        `стол ${width}×${height} полностью помещается без вертикальной прокрутки`,
+        fit.scroll[1] <= height + 1 && fit.scroll[0] <= width + 1
+          && fit.canvas[3] <= height + 1 && fit.canvas[2] >= fit.hudBottom
+          && fit.canvas[0] > 0 && fit.canvas[1] > 0 && !fit.overlay,
+        JSON.stringify(fit),
+      );
+      check(
+        `элементы HUD не накладываются друг на друга при ${width}×${height}`,
+        !intersects(timer, table) && !intersects(timer, balls) && !intersects(timer, actions)
+          && !intersects(balls, actions),
+        JSON.stringify(fit.hudBoxes),
+      );
+    }
+
+    // --- Menu at smaller desktop sizes -----------------------------------
     await cdp.evaluate('document.getElementById("btn-to-menu").click()');
-    await sleep(400);
+    await sleep(500);
     const smallMenu = await cdp.evaluate(`(() => {
-      const logo = document.querySelector('.menu-logo').getBoundingClientRect();
-      const menu = document.querySelector('.menu-inner').getBoundingClientRect();
+      const body = document.querySelector('.menu-body').getBoundingClientRect();
+      const card = document.getElementById('progress-card').getBoundingClientRect();
       return {
-        ratio: logo.width / logo.height,
-        logoWidth: logo.width,
-        menuTop: menu.top,
-        menuBottom: menu.bottom,
+        menuTop: body.top,
+        menuBottom: body.bottom,
         viewport: window.innerHeight,
-        fits: menu.top >= -1 && menu.bottom <= window.innerHeight + 1,
-        logoVisible: logo.width > 100 && logo.height > 0,
+        fits: body.top >= -1 && body.bottom <= window.innerHeight + 1,
+        cardVisible: card.width > 0 && card.height > 0 && card.bottom <= window.innerHeight + 1,
+        pageFits: document.documentElement.scrollHeight <= window.innerHeight + 1,
+        logoHidden: getComputedStyle(document.querySelector('.logo-stage')).display === 'none',
       };
     })()`);
     check(
-      'логотип сохраняет пропорции на экране 1024×600',
-      Math.abs(smallMenu.ratio - 1.499) < 0.02 && smallMenu.logoVisible,
+      'стартовое меню целиком помещается на экране 768×600',
+      smallMenu.fits && smallMenu.cardVisible && smallMenu.pageFits,
       JSON.stringify(smallMenu),
     );
-    check('стартовое меню целиком помещается на маленьком экране', smallMenu.fits, JSON.stringify(smallMenu));
-    await cdp.send('Emulation.clearDeviceMetricsOverride');
 
-    // --- Mobile viewport --------------------------------------------------
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
-    });
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await sleep(600);
-    const mobile = await cdp.evaluate(`(() => {
-      const logo = document.querySelector('.menu-logo').getBoundingClientRect();
-      const menu = document.querySelector('.menu-inner').getBoundingClientRect();
-      const viewport = window.visualViewport;
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+    await sleep(450);
+    const logoSmall = await cdp.evaluate(`(() => {
+      const logo = document.querySelector('.menu-logo');
+      const rect = logo.getBoundingClientRect();
+      return { ratio: logo.offsetWidth / logo.offsetHeight, width: rect.width, height: rect.height };
+    })()`);
+    check(
+      'логотип сохраняет пропорции на экране 1024×768',
+      Math.abs(logoSmall.ratio - 1.499) < 0.02 && logoSmall.width > 100,
+      JSON.stringify(logoSmall),
+    );
+
+    // --- Desktop-only gate ------------------------------------------------
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    await cdp.evaluate('document.getElementById("btn-campaign").click()');
+    await sleep(400);
+    await cdp.evaluate('document.querySelectorAll(".level-card")[0].click()');
+    await sleep(700);
+    const beforeGate = await cdp.evaluate(`(() => {
+      const api = window.__cosmicBilliards;
+      const session = api.state.session;
+      session.timeLeft = 77;
+      return { level: api.state.level.id, time: session.timeLeft, unlocked: api.progress.data.unlocked };
+    })()`);
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(800);
+    const gated = await cdp.evaluate(`(() => ({
+      appDisplay: getComputedStyle(document.getElementById('app')).display,
+      gateDisplay: getComputedStyle(document.getElementById('desktop-gate')).display,
+      title: document.querySelector('#desktop-gate h1').textContent,
+      text: document.querySelector('#desktop-gate .gate-text').textContent,
+      session: window.__cosmicBilliards.state.session.state,
+      screen: window.__cosmicBilliards.state.screen,
+      scrolls: document.documentElement.scrollWidth <= window.innerWidth + 1
+        && document.documentElement.scrollHeight <= window.innerHeight + 1,
+      gameHidden: document.getElementById('screen-game').getBoundingClientRect().width === 0,
+    }))()`);
+    check(
+      'при ширине меньше 768 px показывается только заглушка',
+      gated.appDisplay === 'none' && gated.gateDisplay !== 'none' && gated.gameHidden
+        && gated.title.includes('компьютеров') && gated.text.includes('увеличьте ширину') && gated.scrolls,
+      JSON.stringify(gated),
+    );
+    check('на заглушке игровая сессия ставится на паузу', gated.session === 'paused' && gated.screen === 'game', JSON.stringify(gated));
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(900);
+    const restored = await cdp.evaluate(`(() => {
+      const api = window.__cosmicBilliards;
+      const session = api.state.session;
       return {
-        screenWidth: window.screen.width,
-        innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
-        scale: viewport ? viewport.scale : 1,
-        dpr: window.devicePixelRatio,
-        logoWidth: Math.round(logo.width),
-        ratio: logo.width / logo.height,
-        menuWidth: Math.round(menu.width),
-        longEnough: document.documentElement.scrollWidth <= window.innerWidth + 1,
-        canvas: Boolean(document.getElementById('table-canvas')),
-        touch: 'ontouchstart' in window,
-        maxTouchPoints: navigator.maxTouchPoints ?? 0,
+        appDisplay: getComputedStyle(document.getElementById('app')).display,
+        gateDisplay: getComputedStyle(document.getElementById('desktop-gate')).display,
+        screen: api.state.screen,
+        active: document.getElementById('screen-game').classList.contains('is-active'),
+        state: session ? session.state : 'none',
+        level: api.state.level ? api.state.level.id : null,
+        time: session ? session.timeLeft : 0,
+        unlocked: api.progress.data.unlocked,
+        overflow: document.documentElement.scrollHeight <= window.innerHeight + 1,
       };
     })()`);
     check(
-      'на мобильном экране игра загружается, масштабируется и принимает касания',
-      mobile.dpr >= 2 && mobile.scale > 0 && mobile.scale < 0.5
-        && mobile.logoWidth > 50 && Math.abs(mobile.ratio - 1.499) < 0.03
-        && mobile.canvas && (mobile.touch || mobile.maxTouchPoints > 0) && mobile.longEnough,
-      JSON.stringify(mobile),
+      'при возврате к десктопной ширине игра и прогресс восстанавливаются',
+      restored.appDisplay !== 'none' && restored.gateDisplay === 'none' && restored.active
+        && restored.screen === 'game' && restored.level === beforeGate.level
+        && restored.state !== 'paused' && restored.time <= beforeGate.time && restored.time > beforeGate.time - 8
+        && restored.unlocked === beforeGate.unlocked && restored.overflow,
+      JSON.stringify({ beforeGate, restored }),
     );
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await sleep(300);
 
@@ -1088,17 +1415,6 @@ async function main() {
     const offline = await cdp.evaluate(`(async () => {
       const api = window.__cosmicBilliards;
       if (!api) return { booted: false };
-      const audio = [];
-      for (const track of api.music.tracks) {
-        const response = await fetch(track.src);
-        audio.push({
-          ok: response.ok,
-          size: response.ok ? (await response.arrayBuffer()).byteLength : 0,
-        });
-      }
-      api.audio.unlock();
-      api.music.start();
-      await new Promise((resolve) => setTimeout(resolve, 400));
       return {
         booted: true,
         screen: api.state.screen,
@@ -1108,11 +1424,8 @@ async function main() {
         stars: api.progress.levelStats(1).stars,
         volume: api.progress.data.audio.volume,
         musicEnabled: api.progress.data.audio.music,
-        musicPlaying: api.music.state.playing,
-        musicRouted: api.music.state.routed,
-        context: api.audio.context ? api.audio.context.state : 'none',
+        language: api.progress.data.language,
         tracks: api.music.tracks.length,
-        audio,
       };
     })()`);
     await cdp.send('Network.emulateNetworkConditions', {
@@ -1129,14 +1442,8 @@ async function main() {
       JSON.stringify({ unlocked: offline.unlocked, stars: offline.stars, volume: offline.volume }),
     );
     check(
-      'все пять треков доступны офлайн и музыка запускается',
-      offline.tracks === 5
-        && offline.audio.length === 5
-        && offline.audio.every((item) => item.ok && item.size > 100_000)
-        && offline.musicEnabled === true
-        && offline.musicPlaying === true
-        && offline.musicRouted === true
-        && offline.context === 'running',
+      'плейлист из CDN подключён и настройка музыки сохранена',
+      offline.tracks === 16 && offline.musicEnabled === true && offline.language === 'ru',
       JSON.stringify(offline),
     );
 

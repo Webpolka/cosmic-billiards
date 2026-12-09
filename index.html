@@ -2,8 +2,8 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=1024, initial-scale=1">
-  <meta name="description" content="Cosmic Billiards — космическая аркадная игра в бильярд с реальной физикой.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Cosmic Billiards — бильярдная игра с настоящей физикой, кампанией из двадцати столов и космическим оформлением." data-i18n-content="metaDescription">
   <title>Cosmic Billiards</title>
   <link rel="icon" href="/assets/icons/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32x32.png">
@@ -21,83 +21,250 @@
   <canvas id="meteors" aria-hidden="true"></canvas>
 
   <main id="app">
-    <!-- Main menu -->
-    <section id="screen-menu" class="screen is-active" aria-label="Главное меню">
-      <div class="menu-inner">
-        <img class="menu-logo" src="/assets/images/alyona-logo.png" width="1024" height="683"
-             alt="Alyona Games" decoding="async">
-        <p class="eyebrow">Deep space arcade</p>
-        <h1 class="title">Cosmic <span>Billiards</span></h1>
-        <p class="tagline">Десять столов на орбите. Настоящая физика, точный прицел.</p>
+    <!-- ================= Main menu ================= -->
+    <section id="screen-menu" class="screen is-active" aria-label="Главное меню" data-i18n-aria="menuAria">
+      <header class="topbar">
+        <div class="lang-badge" role="group" aria-label="Язык" data-i18n-aria="language" title="Язык" data-i18n-title="languageSwitch">
+          <button type="button" class="lang-option" data-lang="ru" aria-label="Русский" data-i18n-aria="languageRu">RU</button>
+          <button type="button" class="lang-option" data-lang="en" aria-label="English" data-i18n-aria="languageEn">EN</button>
+        </div>
+      </header>
 
-        <div class="menu-actions">
-          <button type="button" class="btn btn-primary" id="btn-play">Начать игру</button>
-          <button type="button" class="btn btn-ghost" id="btn-music" aria-pressed="true">Музыка: вкл</button>
-          <button type="button" class="btn btn-ghost" id="btn-sound" aria-pressed="true">Звук включён</button>
+      <div class="menu-body">
+        <div class="menu-hero">
+          <p class="eyebrow" data-i18n="menuEyebrow"></p>
+          <h1 class="menu-title">Cosmic<span>Billiards</span></h1>
+          <p class="tagline" data-i18n="tagline"></p>
+
+          <div class="menu-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="btn-play">
+              <span data-i18n="play"></span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12 5l7 7-7 7"/></svg>
+            </button>
+            <div class="menu-actions-row">
+              <button type="button" class="btn btn-secondary" id="btn-campaign" data-i18n="campaign"></button>
+              <button type="button" class="btn btn-ghost" id="btn-settings" data-i18n="settings"></button>
+            </div>
+          </div>
+
+          <div class="menu-hints" aria-hidden="true">
+            <span class="hint"><kbd data-i18n="mouseButton">ЛКМ</kbd><span data-i18n="menuHintMouse"></span></span>
+            <span class="hint"><kbd>Esc</kbd><span data-i18n="pause"></span></span>
+          </div>
         </div>
 
-        <div class="volume-row">
-          <label for="volume-slider">Громкость</label>
-          <input id="volume-slider" type="range" min="0" max="100" value="70" aria-label="Громкость">
-          <span id="volume-value">70%</span>
-        </div>
+        <aside class="menu-aside">
+          <div class="logo-stage">
+            <img class="menu-logo" src="/assets/images/alyona-logo.png" width="1024" height="683"
+                 alt="" decoding="async" draggable="false">
+          </div>
 
-        <p class="hint">ЛКМ — зафиксировать прицел · отвести мышь назад — сила · отпустить — удар</p>
+          <div class="progress-card" id="progress-card">
+            <div class="progress-head">
+              <h3 data-i18n="progressTitle"></h3>
+              <span class="stars-pill"><span class="star-glyph" aria-hidden="true">★</span><span id="progress-stars">0</span></span>
+            </div>
+            <div class="progress-hero">
+              <span class="progress-number" id="progress-level">1</span>
+              <span class="progress-hero-text">
+                <span class="progress-current-label" data-i18n="progressLevel"></span>
+                <span class="progress-current-name" id="progress-current-name">Orbital Gate</span>
+              </span>
+            </div>
+            <div class="progress-rows">
+              <div class="progress-row">
+                <span data-i18n="progressCompleted"></span>
+                <strong id="progress-completed">0</strong>
+              </div>
+              <div class="progress-row">
+                <span data-i18n="nextTable"></span>
+                <strong id="progress-next">Twin Crescent</strong>
+              </div>
+            </div>
+            <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+            <p class="progress-sub" id="progress-sub"></p>
+          </div>
+        </aside>
       </div>
     </section>
 
-    <!-- Level select -->
-    <section id="screen-levels" class="screen" aria-label="Выбор уровня">
+    <!-- ================= Level select ================= -->
+    <section id="screen-levels" class="screen" aria-label="Выбор стола" data-i18n-aria="levelsAria">
       <header class="section-head">
-        <button type="button" class="btn btn-ghost" id="btn-levels-back">← В меню</button>
+        <button type="button" class="btn btn-ghost btn-back" id="btn-levels-back">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H6M12 5l-7 7 7 7"/></svg>
+          <span data-i18n="levelsBack"></span>
+        </button>
         <div class="section-title">
-          <h2>Выбор уровня</h2>
-          <p class="section-sub" id="levels-collection">Коллекция «Дальний рубеж»</p>
+          <h2 data-i18n="levelsTitle"></h2>
+          <p class="section-sub" id="levels-collection"></p>
         </div>
-        <div class="stars-total"><span class="star-icon">★</span> <span id="total-stars">0</span> / 30</div>
+        <div class="stars-total" id="levels-stars" title="Всего звёзд" data-i18n-title="progressStars">
+          <span class="star-glyph" aria-hidden="true">★</span>
+          <span><span id="total-stars">0</span> / <span id="total-stars-max">60</span></span>
+        </div>
       </header>
       <div class="level-grid" id="level-grid"></div>
     </section>
 
-    <!-- Game -->
-    <section id="screen-game" class="screen" aria-label="Игра">
-      <header class="hud" id="hud">
-        <div class="hud-block hud-left">
-          <div class="hud-level">
-            <span class="hud-label">Уровень</span>
-            <strong id="hud-level">1</strong>
+    <!-- ================= Settings ================= -->
+    <section id="screen-settings" class="screen" aria-label="Настройки" data-i18n-aria="settingsAria">
+      <div class="settings-shell">
+        <header class="settings-head">
+          <button type="button" class="btn btn-icon btn-back" id="btn-settings-back" title="Назад" data-i18n-title="back" aria-label="Назад" data-i18n-aria="back">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H6M12 5l-7 7 7 7"/></svg>
+          </button>
+          <div>
+            <h2 id="settings-title" data-i18n="settingsTitle"></h2>
+            <p class="settings-sub" data-i18n="settingsSub"></p>
           </div>
-          <div class="hud-name" id="hud-level-name">Orbital Gate</div>
+        </header>
+
+        <div class="settings-groups">
+          <section class="settings-group group-audio">
+            <h3 class="group-title" data-i18n="audioSection"></h3>
+
+            <div class="setting">
+              <div class="setting-text">
+                <span class="setting-label" data-i18n="sound"></span>
+                <span class="setting-desc" data-i18n="soundDesc"></span>
+              </div>
+              <button type="button" class="switch" id="btn-sound" role="switch" aria-checked="true" aria-label="Звуковые эффекты" data-i18n-aria="sound">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-state" data-i18n="on"></span>
+              </button>
+            </div>
+
+            <div class="setting setting-slider">
+              <div class="setting-text">
+                <label class="setting-label" for="sfx-volume" data-i18n="sfxVolume"></label>
+              </div>
+              <div class="slider-wrap">
+                <input id="sfx-volume" type="range" min="0" max="100" value="70" aria-label="Громкость эффектов" data-i18n-aria="sfxVolume">
+                <output class="slider-value" id="sfx-volume-value" for="sfx-volume">70%</output>
+              </div>
+            </div>
+
+            <div class="setting">
+              <div class="setting-text">
+                <span class="setting-label" data-i18n="music"></span>
+                <span class="setting-desc" data-i18n="musicDesc"></span>
+              </div>
+              <button type="button" class="switch" id="btn-music" role="switch" aria-checked="true" aria-label="Фоновая музыка" data-i18n-aria="music">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-state" data-i18n="on"></span>
+              </button>
+            </div>
+
+            <div class="setting setting-slider">
+              <div class="setting-text">
+                <label class="setting-label" for="music-volume" data-i18n="musicVolume"></label>
+              </div>
+              <div class="slider-wrap">
+                <input id="music-volume" type="range" min="0" max="100" value="70" aria-label="Громкость музыки" data-i18n-aria="musicVolume">
+                <output class="slider-value" id="music-volume-value" for="music-volume">70%</output>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="group-title" data-i18n="displaySection"></h3>
+            <div class="setting">
+              <div class="setting-text">
+                <span class="setting-label" data-i18n="fullscreen"></span>
+                <span class="setting-desc" data-i18n="fullscreenDesc"></span>
+              </div>
+              <button type="button" class="switch" id="btn-fullscreen" role="switch" aria-checked="false" aria-label="Полноэкранный режим" data-i18n-aria="fullscreen">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-state" data-i18n="off"></span>
+              </button>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="group-title" data-i18n="languageSection"></h3>
+            <div class="setting">
+              <div class="setting-text">
+                <span class="setting-label" data-i18n="language"></span>
+                <span class="setting-desc" data-i18n="languageDesc"></span>
+              </div>
+              <div class="lang-badge lang-badge-inline" role="group" aria-label="Язык" data-i18n-aria="language">
+                <button type="button" class="lang-option" data-lang="ru" aria-label="Русский" data-i18n-aria="languageRu">RU</button>
+                <button type="button" class="lang-option" data-lang="en" aria-label="English" data-i18n-aria="languageEn">EN</button>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div class="hud-block hud-center">
-          <div class="hud-label">Осталось времени</div>
+        <footer class="settings-foot">
+          <span class="settings-note" data-i18n="settingsSaved"></span>
+          <button type="button" class="btn btn-primary" id="btn-settings-done" data-i18n="back"></button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ================= Game ================= -->
+    <section id="screen-game" class="screen" aria-label="Игровой стол" data-i18n-aria="gameAria">
+      <header class="hud" id="hud">
+        <div class="hud-block hud-table">
+          <span class="hud-label" data-i18n="hudLevel"></span>
+          <div class="hud-table-row">
+            <strong id="hud-level">1</strong>
+            <span id="hud-level-name">Orbital Gate</span>
+          </div>
+        </div>
+
+        <div class="hud-block hud-timer-block">
+          <span class="hud-label" data-i18n="hudTime"></span>
           <div class="hud-timer" id="hud-timer">2:30</div>
         </div>
 
-        <div class="hud-block hud-right">
-          <div class="hud-label">Шары на столе</div>
-          <div class="ball-tray" id="ball-tray"></div>
-        </div>
+        <div class="hud-right">
+          <div class="hud-block hud-balls">
+            <span class="hud-label" data-i18n="hudBalls"></span>
+            <div class="ball-tray" id="ball-tray"></div>
+          </div>
 
-        <div class="hud-actions">
-          <button type="button" class="btn btn-icon" id="btn-pause" title="Пауза" aria-label="Пауза">
-            <span class="icon-pause"></span>
-          </button>
-          <button type="button" class="btn btn-icon" id="btn-to-menu" title="В главное меню" aria-label="В главное меню">
-            <span class="icon-home"></span>
-          </button>
+          <div class="hud-actions">
+            <button type="button" class="btn btn-icon" id="btn-fullscreen-hud" title="На весь экран" data-i18n-title="fullscreenEnter" aria-label="На весь экран" data-i18n-aria="fullscreenEnter" aria-pressed="false">
+              <svg class="icon icon-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+              <svg class="icon icon-collapse" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+            </button>
+            <button type="button" class="btn btn-icon" id="btn-pause" title="Пауза" data-i18n-title="pause" aria-label="Пауза" data-i18n-aria="pause">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>
+            </button>
+            <button type="button" class="btn btn-icon" id="btn-to-menu" title="В главное меню" data-i18n-title="toMenu" aria-label="В главное меню" data-i18n-aria="toMenu">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/></svg>
+            </button>
+          </div>
         </div>
       </header>
 
       <div class="board" id="board">
-        <canvas id="table-canvas" aria-label="Игровой стол"></canvas>
+        <canvas id="table-canvas" aria-label="Игровое поле" data-i18n-aria="gameTable"></canvas>
       </div>
     </section>
   </main>
 
+  <!-- ================= Desktop-only gate ================= -->
+  <section id="desktop-gate" class="desktop-gate" aria-labelledby="gate-title" aria-label="Игра предназначена для компьютеров" data-i18n-aria="gateAria">
+    <div class="gate-card">
+      <div class="lang-badge gate-lang" role="group" aria-label="Язык" data-i18n-aria="language">
+        <button type="button" class="lang-option" data-lang="ru" aria-label="Русский" data-i18n-aria="languageRu">RU</button>
+        <button type="button" class="lang-option" data-lang="en" aria-label="English" data-i18n-aria="languageEn">EN</button>
+      </div>
+      <img class="gate-logo" src="/assets/images/alyona-logo.png" width="1024" height="683" alt="" decoding="async" draggable="false">
+      <p class="eyebrow" data-i18n="menuEyebrow"></p>
+      <h1 id="gate-title" data-i18n="gateTitle"></h1>
+      <p class="gate-text" data-i18n="gateText"></p>
+      <span class="gate-width"><span aria-hidden="true">≥</span><span data-i18n="gateWidth"></span></span>
+    </div>
+  </section>
+
   <div class="overlay" id="overlay" hidden>
-    <div class="overlay-card" id="overlay-card"></div>
+    <div class="overlay-card" id="overlay-card" role="dialog" aria-modal="true"></div>
   </div>
 
   <script type="module" src="/src/main.js"></script>

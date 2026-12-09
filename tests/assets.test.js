@@ -2,14 +2,15 @@
  * The supplied media package must stay complete and wired correctly.
  * These checks are pure filesystem/metadata checks and need no browser.
  *
- * Everything that has to keep a stable URL (icons, logo, music, manifest,
- * service worker) lives in public/ and is copied to dist root by Vite.
+ * Everything that has to keep a stable URL (icons, logo, manifest, service
+ * worker) lives in public/ and is copied to dist root by Vite.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { MUSIC_TRACKS, nextTrackIndex } from '../src/audio/musicPlayer.js';
+import { MUSIC_TRACKS as TRACK_URLS } from '../src/audio/tracks.js';
 
 const root = new URL('../', import.meta.url);
 const fileSize = (relativePath) => statSync(new URL(relativePath, root)).size;
@@ -22,22 +23,33 @@ const ICONS = [
   'public/assets/icons/android-chrome-192x192.png',
 ];
 
-test('все пять музыкальных файлов на месте', () => {
-  assert.equal(MUSIC_TRACKS.length, 5);
+test('плейлист собран из CDN-треков audio/tracks.js', () => {
+  assert.equal(TRACK_URLS.length, 16, 'в исходном списке шестнадцать треков');
+  assert.equal(MUSIC_TRACKS.length, TRACK_URLS.length);
+
   const sources = new Set();
   for (const track of MUSIC_TRACKS) {
     assert.ok(track.title, 'у трека есть название');
-    assert.match(track.src, /^assets\/ogg\/.+\.ogg$/);
-    assert.ok(fileSize(`public/${track.src}`) > 100_000, `${track.src} слишком мал`);
+    assert.match(track.src, /^https:\/\/cdn\.jsdelivr\.net\/.+\/music\/track-\d{2}\.mp3$/);
     sources.add(track.src);
   }
-  assert.equal(sources.size, 5, 'файлы не повторяются');
+  assert.equal(sources.size, TRACK_URLS.length, 'ссылки не повторяются');
+});
+
+test('музыкальная система использует общий список, а не свои файлы', () => {
+  const player = readFileSync(new URL('src/audio/musicPlayer.js', root), 'utf8');
+  const tracks = readFileSync(new URL('src/audio/tracks.js', root), 'utf8');
+  assert.match(player, /import \{ MUSIC_TRACKS as TRACK_URLS \} from '\.\/tracks\.js'/);
+  assert.match(player, /TRACK_URLS\.map/);
+  assert.match(tracks, /export const MUSIC_TRACKS/);
+  assert.doesNotMatch(player, /assets\/ogg/, 'локальный список больше не дублируется');
+  assert.equal(existsSync(new URL('public/assets/ogg', root)), false, 'неиспользуемые OGG удалены');
 });
 
 test('очередь композиций зациклена на первую', () => {
-  assert.equal(nextTrackIndex(0, 5), 1);
-  assert.equal(nextTrackIndex(3, 5), 4);
-  assert.equal(nextTrackIndex(4, 5), 0, 'после пятой снова первая');
+  assert.equal(nextTrackIndex(0, 16), 1);
+  assert.equal(nextTrackIndex(14, 16), 15);
+  assert.equal(nextTrackIndex(15, 16), 0, 'после последней снова первая');
   assert.equal(nextTrackIndex(0, 0), 0, 'пустая очередь безопасна');
 });
 

@@ -16,8 +16,13 @@ await send('Page.enable'); await send('Runtime.enable');
 await sleep(1600);
 async function shot(name, script){ if(script) await send('Runtime.evaluate',{expression:script,awaitPromise:true}); await sleep(900); const r=await send('Page.captureScreenshot',{format:'png'}); writeFileSync(`docs/${name}.png`, Buffer.from(r.data,'base64')); console.log('saved', name); }
 await shot('menu');
-await send('Runtime.evaluate',{expression:'document.getElementById("btn-play").click()'});
+await send('Runtime.evaluate',{expression:'document.getElementById("btn-campaign").click()'});
 await shot('levels');
+await send('Runtime.evaluate',{expression:'document.getElementById("btn-levels-back").click()'});
+await sleep(400);
+await send('Runtime.evaluate',{expression:'document.getElementById("btn-settings").click()'});
+await shot('settings');
+await send('Runtime.evaluate',{expression:'document.getElementById("btn-settings-done").click()'});
 await send('Runtime.evaluate',{expression:'window.__cosmicBilliards.startLevel(1)'});
 await shot('game1', `(async()=>{const s=window.__cosmicBilliards.state.session; s.setAim({x:s.cue.x+500,y:s.cue.y-60}); await new Promise(r=>setTimeout(r,200));})()`);
 await send('Runtime.evaluate',{expression:'window.__cosmicBilliards.startLevel(8)'});

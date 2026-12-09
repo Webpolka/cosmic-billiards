@@ -1,13 +1,13 @@
 # Cosmic Billiards
 
-A browser arcade billiards game set in deep space: ten tables with hand-built outlines,
-real ball physics, predictive aim guides, synthesised sound, a looping soundtrack,
-a living starfield, saved progress — and installable offline play as a PWA.
+A browser arcade billiards game set in deep space: twenty campaign tables with hand-built
+outlines, real ball physics, predictive aim guides, synthesised sound, a sixteen-track
+soundtrack, a living starfield, saved progress — and installable offline play as a PWA.
 
 The game is a static site built with [Vite](https://vite.dev/). There is no backend and
 no runtime framework: rendering is Canvas 2D, physics and geometry are plain JavaScript
 modules, and every sound effect is synthesised with the Web Audio API. The interface is
-in Russian.
+fully available in Russian and English, and switches language instantly.
 
 ![Cosmic Billiards gameplay](docs/screenshot.png)
 
@@ -46,9 +46,10 @@ in Russian.
 
 ### Features
 
-- **Ten space tables** with individual outlines — a six-point star, an S-shaped serpentine,
-  a Z-shaped transition, a U-shaped hall, an hourglass, a cross, twin moons, a crescent
-  arc, a dockyard, and more. Each table has its own ball rack.
+- **Twenty campaign tables** with individual outlines — ten classic tables followed by ten
+  voyager tables: a six-point star, an S-shaped serpentine, a Z-shaped transition, a
+  U-shaped hall, an hourglass, a cross, twin moons, a crescent arc, a dockyard, and more.
+  Each table has its own ball rack.
 - **Real physics** — fixed 120 Hz timestep with adaptive substeps, mass-aware ball
   collisions, rolling friction, capsule-based cushion contacts, and no tunnelling at full
   power.
@@ -59,16 +60,18 @@ in Russian.
 - **Three-star scoring** per table, best-time and shot tracking, level unlocking, all
   persisted in `localStorage`.
 - **Synthesised audio** for shots, impacts, pockets and UI, mixed through a compressor
-  and limiter; five bundled music tracks loop with cross-fades.
+  and limiter; sixteen supplied CDN music tracks play as a playlist with cross-fades.
+- **Premium interface** — a redesigned main menu, a settings screen with switches and
+  sliders, RU/EN localisation, and a fullscreen control in both settings and the HUD.
 - **Living background** — twinkling, drifting stars and occasional meteors, rendered with
   a time-based animation loop.
-- **Installable PWA with offline play** — a service worker precaches the built app, icons
-  and music after the first visit.
-- **Responsive layout** — the game scales from small laptops to mobile viewports.
+- **Installable PWA with offline play** — a service worker precaches the built app and
+  icons after the first visit (the soundtrack streams from the CDN).
+- **Desktop-only layout** — at 768 px and wider the table is fitted to the real visible
+  width and height without page scrolling; below 768 px a dedicated gate replaces the game.
 
-A second, classic ten-table collection is kept in the source but disabled behind the
-`enabled` flag in `src/game/collections.js`; the active collection is the newer
-`voyager` set.
+The campaign combines both collections, numbered 1–20. The classic and voyager sets are
+still registered separately in `src/game/collections.js`, so each can be enabled alone.
 
 ### Tech Stack
 
@@ -80,7 +83,7 @@ A second, classic ten-table collection is kept in the source but disabled behind
 | Audio | Web Audio API (synthesised effects) + `HTMLAudioElement` for music |
 | Persistence | `localStorage` |
 | PWA | `manifest.webmanifest` + hand-written `sw.js` |
-| Tests | `node --test` (201 checks) + Chrome DevTools Protocol browser suite (95 checks) |
+| Tests | `node --test` (269 checks) + Chrome DevTools Protocol browser suite (125 checks) |
 | CI/CD | GitHub Actions → GitHub Pages |
 | Runtime dependencies | none |
 
@@ -221,15 +224,15 @@ The result is written to `dist/`, the only directory you deploy. A real build pr
 something like:
 
 ```text
-dist/index.html                  4.85 kB │ gzip:  1.74 kB
-dist/assets/index-DKwnD2WX.css  10.52 kB │ gzip:  3.20 kB
-dist/assets/index-q0gpGoR1.js   83.62 kB │ gzip: 28.02 kB
-✓ built in 141ms
+dist/index.html                  14.73 kB │ gzip:  3.23 kB
+dist/assets/index-AS1-j57U.css   26.51 kB │ gzip:  6.51 kB
+dist/assets/index-Dtw8eqdF.js   101.30 kB │ gzip: 33.35 kB
+✓ built in 286ms
 ```
 
 The bundle hash changes when the code changes, so expect different names in your build.
 
-Resulting structure (`dist/`, roughly 7.5 MB, dominated by the five music tracks):
+Resulting structure (the soundtrack is streamed from the CDN, so `dist/` stays small):
 
 ```text
 dist/
@@ -238,8 +241,7 @@ dist/
 │   ├── index-<hash>.css
 │   ├── index-<hash>.js
 │   ├── icons/            favicons, apple-touch icon, PWA icons 192/512
-│   ├── images/           alyona-logo.png
-│   └── ogg/              five music tracks
+│   └── images/           alyona-logo.png
 ├── manifest.webmanifest
 └── sw.js
 ```
@@ -454,7 +456,7 @@ The only hard requirements are:
 
 - serve `dist/index.html` as the document at the intended URL;
 - serve `.js` as `text/javascript`, `.css` as `text/css`, `.webmanifest` as
-  `application/manifest+json`, `.ogg` as `audio/ogg`;
+  `application/manifest+json`;
 - allow the site over `https://` (or `localhost`) if you want installable PWA/offline
   features, because service workers require a secure context.
 
@@ -472,7 +474,7 @@ Then:
    `sw.js` — not the whole source repository.
 3. Put the files in the site root (or the subdirectory that matches `base`).
 4. Open the site URL and confirm `index.html` loads.
-5. Check DevTools → **Network** for failed `.js`, `.css`, image or `.ogg` requests.
+5. Check DevTools → **Network** for failed `.js`, `.css` or image requests.
 6. Reload once with DevTools open to confirm the service worker installs without errors.
 
 > Uploading the project root instead of `dist/` will not work: browsers cannot load the
@@ -627,8 +629,8 @@ reloads itself once (guarded so the very first install cannot loop). Because HTM
 network-first, a new deployment is normally picked up on the next navigation.
 
 **Cache versioning.** The cache is named `cosmic-billiards-<CACHE_VERSION>`
-(currently `v2`). Bump `CACHE_VERSION` in `sw.js` if you change the precached static
-media or want to force every client to drop its old cache. Hashed JS/CSS filenames change
+(currently `v3`). Bump `CACHE_VERSION` in `sw.js` if you change the precached static
+files or want to force every client to drop its old cache. Hashed JS/CSS filenames change
 automatically on every build.
 
 **Checking the PWA in a browser.**
@@ -637,8 +639,8 @@ automatically on every build.
 2. Chrome DevTools → **Application → Manifest** — the manifest must load with no errors.
 3. **Application → Service Workers** — the worker should be `activated and is running`,
    and the scope should match the deployment path.
-4. **Application → Cache Storage** — `cosmic-billiards-v2` contains `index.html`, the
-   hashed JS/CSS, icons and the five `.ogg` tracks.
+4. **Application → Cache Storage** — `cosmic-billiards-v3` contains `index.html`, the
+   hashed JS/CSS and the supplied icons and logo.
 5. Use the browser's install button (address bar) to confirm the app installs.
 6. In DevTools → **Network**, switch to **Offline** and reload: the game must start from
    the cache.
@@ -660,8 +662,8 @@ All scripts are defined in `package.json`:
 | `npm start` | `vite` | Alias of `npm run dev`, kept for convenience. |
 | `npm run build` | `vite build` | Production build into `dist/`, including the generated service worker precache. |
 | `npm run preview` | `vite preview` | Serve the existing `dist/` locally at <http://localhost:4173/>. |
-| `npm test` | `node --test 'tests/*.test.js'` | Run the Node.js unit/integration suite (201 checks, no browser required). |
-| `npm run test:browser` | `node tools/browser-check.mjs` | Run the 95-check Chrome suite against a running production build. |
+| `npm test` | `node --test 'tests/*.test.js'` | Run the Node.js unit/integration suite (269 checks, no browser required). |
+| `npm run test:browser` | `node tools/browser-check.mjs` | Run the 125-check Chrome suite against a running production build. |
 
 Additional standalone tools that are **not** npm scripts:
 
@@ -679,7 +681,7 @@ npm test
 ```
 
 This runs the suite with the built-in Node.js test runner — no browser, no server, no
-network. It currently performs **201 checks** across:
+network. It currently performs **269 checks** across:
 
 | File | Covers |
 | --- | --- |
@@ -688,7 +690,9 @@ network. It currently performs **201 checks** across:
 | `tests/pockets.test.js` | Every pocket of every table at several speeds and entry angles; lobe geometry and capture zone. |
 | `tests/prediction.test.js` | Guide length, ball radius handling, single bounce, no geometry penetration, agreement with the simulation. |
 | `tests/levels.test.js` | Classic table validation, uniqueness, reachability, ball placement, time budgets. |
-| `tests/voyager.test.js` | Active collection: registry, outline and rack uniqueness, pocket sizes, jaws, capture tests, break, guides, cue respawn. |
+| `tests/voyager.test.js` | Campaign registry, voyager outline and rack uniqueness, pocket sizes, jaws, capture tests, break, guides, cue respawn. |
+| `tests/assets.test.js` | CDN playlist wiring, supplied icons/logo, manifest, service worker and Vite configuration. |
+| `tests/i18n.test.js` | RU/EN key parity, every `data-i18n` key, translated table subtitles and no untranslated UI literals. |
 | `tests/session.test.js` | Aiming, charging, cancelling, shooting, turn blocking, timer, pause, win/lose, stars, respawn. |
 | `tests/progress.test.js` | Saved data, corrupted data repair, clamping, missing `localStorage`. |
 | `tests/assets.test.js` | Music files, icons, logo, manifest, service worker marker and production-only registration, Vite configuration. |
@@ -721,7 +725,7 @@ Run:
 npm run test:browser
 ```
 
-The suite currently performs **95 checks** and prints `95/95 checks passed` on success,
+The suite currently performs **125 checks** and prints `125/125 checks passed` on success,
 exiting non-zero on failure. It targets `http://localhost:4173/` by default.
 
 Useful environment variables:
@@ -915,19 +919,19 @@ both at once.
 ├── public/                     Copied to dist root unchanged (stable URLs)
 │   ├── assets/
 │   │   ├── icons/              favicons, Apple touch icon, PWA icons
-│   │   ├── images/             alyona-logo.png
-│   │   └── ogg/                five music tracks
+│   │   └── images/             alyona-logo.png
 │   └── manifest.webmanifest    PWA manifest
 ├── src/                        Application source (bundled by Vite)
 │   ├── main.js                 Entry point: wires audio, UI, input, renderer, session
+│   ├── i18n.js                 Russian/English dictionaries and DOM translation
 │   ├── styles/main.css         Interface styles, imported from main.js
 │   ├── core/                   Math, vectors, constants
 │   ├── geometry/               Polygons, pocket clipping, table construction
 │   ├── physics/                Balls, collisions, world, shot prediction
 │   ├── game/                   Collections, levels, racks, validation, session, input, progress
 │   ├── render/                 Starfield, table, balls, aim guides, thumbnails
-│   ├── audio/                  Synthesised effects and the music player
-│   └── ui/                     Screens and HUD
+│   ├── audio/                  Synthesised effects, CDN playlist, music player
+│   └── ui/                     Screens, settings, gate and HUD
 ├── tests/                      Node.js test suite (geometry, physics, levels, ...)
 ├── tools/
 │   ├── serve.js                Zero-dependency static server for dist/
@@ -998,6 +1002,7 @@ runs are available through **workflow_dispatch** for redeploying without a new c
 
 ## License
 
-This is an educational project. Third-party assets are not used: all graphics are drawn
-on Canvas 2D and all sound effects are synthesised. The five music tracks are bundled in
-`public/assets/ogg/`. The repository does not include a separate license file.
+This is an educational project. All game graphics are drawn on Canvas 2D (plus the
+supplied logo) and all sound effects are synthesised. The soundtrack uses the supplied
+track list in `src/audio/tracks.js`, streamed from the project CDN. The repository does
+not include a separate license file.

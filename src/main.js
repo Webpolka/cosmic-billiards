@@ -1,6 +1,10 @@
 /**
  * Application entry point: wires audio, progress, screens, renderer, input and
  * the session together and owns the single animation loop.
+ *
+ * Navigation lives here because it has to coordinate the game session, the
+ * pause overlay, settings (which can be opened from two places) and the
+ * desktop-only gate. Screens only draws what it is told to draw.
  */
 
 import './styles/main.css';
@@ -16,8 +20,10 @@ import { validateLevel } from './game/validateLevel.js';
 import { GameRenderer } from './render/renderer.js';
 import { Starfield } from './render/starfield.js';
 import { Screens } from './ui/screens.js';
+import { applyTranslations, t } from './i18n.js';
 
 const MAX_LEVEL = levelCount();
+const MIN_DESKTOP_WIDTH = 768;
 const PERF_WINDOW = 120;
 
 /**
@@ -83,13 +89,19 @@ function boot() {
   const progress = new Progress(safeStorage(), ACTIVE_LEVELS.map((level) => level.id));
   audio.setVolume(progress.data.audio.volume);
   audio.setMuted(progress.data.audio.muted);
-  audio.setMusicVolume(progress.data.audio.volume);
 
   const music = new MusicPlayer({
     bus: audio,
-    volume: progress.data.audio.volume,
+    volume: progress.data.audio.musicVolume,
     enabled: progress.data.audio.music,
   });
+
+  const desktopQuery = window.matchMedia(`(min-width: ${MIN_DESKTOP_WIDTH}px)`);
+  const fullscreenSupported = typeof document.documentElement.requestFullscreen === 'function';
+
+  // The saved language is applied before the first interaction, so a returning
+  // player never sees a flash of the other language.
+  applyTranslations(progress.data.language ?? 'ru');
 
   const starfield = new Starfield(starfieldCanvas, {
     meteorCanvas: document.getElementById('meteors'),
@@ -103,43 +115,28 @@ function boot() {
     resultHandled: false,
   };
 
-  const goToMenu = () => {
-    endSession();
-    state.screen = 'menu';
-    screens.showMenu();
-  };
-
-  const goToLevels = () => {
-    endSession();
-    state.screen = 'levels';
-    screens.showLevels();
-  };
+  let settingsReturn = 'menu';
+  let gatePaused = false;
+  let viewportFrame = 0;
 
   const screens = new Screens({
     progress,
     audio,
     callbacks: {
       onStartLevel: (levelId) => startLevel(levelId),
+      onQuickPlay: () => startLevel(currentLevelId()),
       onPause: () => togglePause(),
       onExitToMenu: () => {
         audio.playUi('back');
         goToMenu();
       },
       onOpenLevels: () => goToLevels(),
-      onToggleSound: () => {
-        const nextMuted = !progress.data.audio.muted;
-        progress.setAudio(progress.data.audio.volume, nextMuted, progress.data.audio.music);
-        audio.setMuted(nextMuted);
-        screens.updateSoundButton();
-        audio.playUi('click');
-      },
-      onToggleMusic: () => {
-        const nextMusic = !progress.data.audio.music;
-        progress.setAudio(progress.data.audio.volume, progress.data.audio.muted, nextMusic);
-        music.setEnabled(nextMusic);
-        screens.updateMusicButton();
-        audio.playUi('click');
-      },
+      onOpenSettings: () => openSettings('menu'),
+      onCloseSettings: () => closeSettings(),
+      onSetLanguage: (lang) => setLanguage(lang),
+      onToggleFullscreen: () => toggleFullscreen(),
+      onToggleSound: () => toggleSound(),
+      onToggleMusic: () => toggleMusic(),
       onStartMusic: () => music.start(),
     },
   });
@@ -147,10 +144,197 @@ function boot() {
   const controller = new AimController({
     canvas: tableCanvas,
     renderer,
-    getSession: () => (state.screen === 'game' ? state.session : null),
+    getSession: () => (state.screen === 'game' && !isGated() ? state.session : null),
     onInteract: () => audio.unlock(),
   });
   controller.attach();
+
+  // --- Navigation -------------------------------------------------------
+
+  function tLang(key, params) {
+    return t(progress.data.language ?? 'ru', key, params);
+  }
+
+  function isGated() {
+    return !desktopQuery.matches;
+  }
+
+  function currentLevelId() {
+    const lastId = Math.max(...progress.levelIds);
+    return Math.min(lastId, Math.max(1, progress.data.unlocked ?? 1));
+  }
+
+  function endSession() {
+    state.session = null;
+    state.level = null;
+    state.resultHandled = false;
+    controller.reset();
+  }
+
+  function goToMenu() {
+    endSession();
+    state.screen = 'menu';
+    screens.showMenu();
+  }
+
+  function goToLevels() {
+    endSession();
+    state.screen = 'levels';
+    screens.showLevels();
+  }
+
+  function startLevel(levelId) {
+    const level = getLevel(levelId);
+    if (!level) return;
+
+    const validation = validateLevel(level);
+    if (validation.errors.length) {
+      console.warn(`[CosmicBilliards] level ${level.id} failed validation`, validation.errors);
+      screens.openOverlay({
+        kind: 'error',
+        title: tLang('levelUnavailableTitle'),
+        subtitle: tLang('levelUnavailableText'),
+        actions: [{ label: tLang('toMenu'), variant: 'primary', onClick: goToMenu }],
+      });
+      return;
+    }
+
+    endSession();
+    audio.unlock();
+    music.start();
+
+    state.level = level;
+    state.session = new GameSession(level, { onEvent: handleEvent });
+    state.resultHandled = false;
+    state.screen = 'game';
+
+    controller.reset();
+    screens.showGame(level);
+    screens.updateFullscreenControls(Boolean(document.fullscreenElement));
+
+    syncViewport();
+    requestAnimationFrame(syncViewport);
+    audio.playLevelStart();
+  }
+
+  // --- Settings ---------------------------------------------------------
+
+  function openSettings(returnTo) {
+    settingsReturn = state.screen === 'game' ? 'pause' : (returnTo ?? 'menu');
+    screens.closeOverlay();
+    state.screen = 'settings';
+    screens.showSettings();
+  }
+
+  function closeSettings() {
+    if (settingsReturn === 'pause' && state.session) {
+      state.screen = 'game';
+      screens.returnToGame();
+      requestAnimationFrame(syncViewport);
+      if (state.session.state === 'paused') openPauseOverlay();
+      return;
+    }
+    goToMenu();
+  }
+
+  function setLanguage(lang) {
+    if (lang === progress.data.language) return;
+    progress.setLanguage(lang);
+    screens.applyLanguage();
+  }
+
+  function toggleSound() {
+    const { volume, muted, music: musicOn, musicVolume } = progress.data.audio;
+    const nextMuted = !muted;
+    progress.setAudio(volume, nextMuted, musicOn, musicVolume);
+    audio.setMuted(nextMuted);
+    if (!nextMuted) audio.playUi('click');
+    screens.updateSoundSwitch();
+  }
+
+  function toggleMusic() {
+    const { volume, muted, musicVolume } = progress.data.audio;
+    const nextMusic = progress.data.audio.music === false;
+    progress.setAudio(volume, muted, nextMusic, musicVolume);
+    music.setEnabled(nextMusic);
+    screens.updateMusicSwitch();
+    audio.playUi('click');
+  }
+
+  // --- Fullscreen -------------------------------------------------------
+
+  async function toggleFullscreen() {
+    if (!fullscreenSupported) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        // Must run directly from the click/keydown handler (browser policy).
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      }
+    } catch (error) {
+      console.warn('[CosmicBilliards] fullscreen request was rejected:', error?.message ?? error);
+    }
+  }
+
+  document.addEventListener('fullscreenchange', () => {
+    screens.updateFullscreenControls(Boolean(document.fullscreenElement));
+    // The viewport changes after the browser finishes the transition.
+    requestAnimationFrame(syncViewport);
+    setTimeout(syncViewport, 180);
+  });
+
+  // --- Pause ------------------------------------------------------------
+
+  function pauseActions() {
+    return [
+      { label: tLang('resume'), variant: 'primary', onClick: resumeGame },
+      { label: tLang('restart'), onClick: () => startLevel(state.level.id) },
+      { label: tLang('settings'), onClick: () => openSettings('pause') },
+      { label: tLang('toMenu'), onClick: goToMenu },
+    ];
+  }
+
+  function openPauseOverlay() {
+    const level = state.level;
+    if (!level) return;
+    screens.openOverlay({
+      kind: 'pause',
+      title: tLang('pauseTitle'),
+      subtitle: tLang('pauseSubtitle', { id: level.id, name: level.name }),
+      actions: pauseActions(),
+    });
+  }
+
+  function resumeGame() {
+    const session = state.session;
+    if (!session) return;
+    if (session.state === 'paused') {
+      session.resume();
+      audio.playResume();
+    }
+    screens.closeOverlay();
+  }
+
+  function togglePause() {
+    const session = state.session;
+    if (!session) return;
+    if (screens.overlayKind === 'pause') {
+      resumeGame();
+      return;
+    }
+    if (screens.overlayOpen) return;
+    if (session.state === 'paused') {
+      resumeGame();
+      return;
+    }
+    if (!session.isPlaying) return;
+    session.pause();
+    audio.playPause();
+    openPauseOverlay();
+  }
+
+  // --- Game events ------------------------------------------------------
 
   function handleEvent(event) {
     switch (event.type) {
@@ -183,77 +367,6 @@ function boot() {
     }
   }
 
-  function startLevel(levelId) {
-    const level = getLevel(levelId);
-    if (!level) return;
-
-    const validation = validateLevel(level);
-    if (validation.errors.length) {
-      console.warn(`[CosmicBilliards] level ${level.id} failed validation`, validation.errors);
-      screens.openOverlay({
-        title: 'Стол недоступен',
-        subtitle: 'Геометрия уровня повреждена. Выберите другой стол.',
-        actions: [{ label: 'В меню', variant: 'primary', onClick: () => screens.showMenu() }],
-      });
-      return;
-    }
-
-    endSession();
-    audio.unlock();
-    music.start();
-
-    state.level = level;
-    state.session = new GameSession(level, { onEvent: handleEvent });
-    state.resultHandled = false;
-    state.screen = 'game';
-
-    controller.reset();
-    screens.showGame(level);
-    renderer.resize();
-    renderer.fit(state.session.table);
-    audio.playLevelStart();
-  }
-
-  function endSession() {
-    state.session = null;
-    state.level = null;
-    state.resultHandled = false;
-    controller.reset();
-  }
-
-  function togglePause() {
-    const session = state.session;
-    if (!session) return;
-
-    if (session.state === 'paused') {
-      session.resume();
-      audio.playResume();
-      screens.closeOverlay();
-      return;
-    }
-
-    if (!session.isPlaying) return;
-    session.pause();
-    audio.playPause();
-    screens.openOverlay({
-      title: 'Пауза',
-      subtitle: `${state.level.id}. ${state.level.name}`,
-      actions: [
-        {
-          label: 'Продолжить',
-          variant: 'primary',
-          onClick: () => {
-            session.resume();
-            audio.playResume();
-            screens.closeOverlay();
-          },
-        },
-        { label: 'Заново', onClick: () => startLevel(state.level.id) },
-        { label: 'В меню', onClick: goToMenu },
-      ],
-    });
-  }
-
   function onSessionFinished(session) {
     if (state.resultHandled) return;
     state.resultHandled = true;
@@ -278,119 +391,189 @@ function boot() {
         return;
       }
 
-      const actions = [
-        { label: 'Повторить', onClick: () => startLevel(level.id) },
-        {
-          label: 'Следующий уровень',
-          variant: 'primary',
-          onClick: () => startLevel(level.id + 1),
-        },
-      ];
-
       screens.openOverlay({
-        title: 'Уровень пройден',
-        subtitle: improved ? 'Новый лучший результат!' : level.name,
+        kind: 'win',
+        title: tLang('winTitle'),
+        subtitle: improved ? tLang('winBest') : level.name,
         stars: result.stars,
         stats: [
-          { label: 'Звёзды', value: `${result.stars} / 3` },
-          { label: 'Время', value: formatTime(result.timeLeft) },
-          { label: 'Удары', value: String(result.shots) },
+          { label: tLang('statStars'), value: tLang('starsOfThree', { stars: result.stars }) },
+          { label: tLang('statTime'), value: formatTime(result.timeLeft) },
+          { label: tLang('statShots'), value: String(result.shots) },
         ],
-        actions,
+        actions: [
+          { label: tLang('retry'), onClick: () => startLevel(level.id) },
+          { label: tLang('nextLevel'), variant: 'primary', onClick: () => startLevel(level.id + 1) },
+        ],
       });
       return;
     }
 
     audio.playLose();
     screens.openOverlay({
-      title: 'Время вышло',
-      subtitle: `Осталось шаров: ${session.remainingBalls.length}`,
+      kind: 'lose',
+      title: tLang('loseTitle'),
+      subtitle: tLang('loseSubtitle', { count: session.remainingBalls.length }),
       stats: [
-        { label: 'Шары', value: String(session.remainingBalls.length) },
-        { label: 'Удары', value: String(result.shots) },
+        { label: tLang('statBalls'), value: String(session.remainingBalls.length) },
+        { label: tLang('statShots'), value: String(result.shots) },
       ],
       actions: [
-        { label: 'Повторить', variant: 'primary', onClick: () => startLevel(level.id) },
-        { label: 'В меню', onClick: goToMenu },
+        { label: tLang('retry'), variant: 'primary', onClick: () => startLevel(level.id) },
+        { label: tLang('toMenu'), onClick: goToMenu },
       ],
     });
   }
 
   function showCampaignSummary(finalResult) {
     screens.openOverlay({
-      title: 'Кампания пройдена',
-      subtitle: 'Все десять столов покорены. Отличная работа, пилот.',
-      stars: finalResult ? finalResult.stars : undefined,
-      stats: finalResult
-        ? [
-          { label: 'Всего звёзд', value: `${progress.totalStars} / ${MAX_LEVEL * 3}` },
-          { label: 'Время', value: formatTime(finalResult.timeLeft) },
-          { label: 'Удары', value: String(finalResult.shots) },
-        ]
-        : [
-          { label: 'Звёзды', value: `${progress.totalStars} / ${MAX_LEVEL * 3}` },
-          { label: 'Столов', value: String(MAX_LEVEL) },
-        ],
+      kind: 'win',
+      title: tLang('campaignDoneTitle'),
+      subtitle: tLang('campaignDoneSubtitle', { count: MAX_LEVEL }),
+      stats: [
+        { label: tLang('statTotalStars'), value: `${progress.totalStars} / ${MAX_LEVEL * 3}` },
+        { label: tLang('statTime'), value: formatTime(finalResult.timeLeft) },
+        { label: tLang('statShots'), value: String(finalResult.shots) },
+      ],
       actions: [
-        { label: 'Выбор уровня', variant: 'primary', onClick: goToLevels },
-        { label: 'В меню', onClick: goToMenu },
+        { label: tLang('levelSelect'), variant: 'primary', onClick: goToLevels },
+        { label: tLang('toMenu'), onClick: goToMenu },
       ],
     });
   }
 
-  // Volume slider.
-  const slider = document.getElementById('volume-slider');
-  if (slider) {
-    slider.addEventListener('input', (event) => {
+  // --- Settings controls ------------------------------------------------
+
+  const sfxSlider = document.getElementById('sfx-volume');
+  if (sfxSlider) {
+    sfxSlider.addEventListener('input', (event) => {
       const value = Number(event.target.value) / 100;
-      progress.setAudio(value, progress.data.audio.muted, progress.data.audio.music);
+      const { muted, music: musicOn, musicVolume } = progress.data.audio;
+      progress.setAudio(value, muted, musicOn, musicVolume);
       audio.setVolume(value);
-      music.setVolume(value);
-      if (!progress.data.audio.muted) audio.playUi('hover');
-      screens.updateSoundButton();
+      screens.setSlider('sfx-volume', value, 'sfx-volume-value');
+      if (!muted) audio.playUi('hover');
     });
   }
 
-  // Resize handling.
-  const syncViewport = () => {
+  const musicSlider = document.getElementById('music-volume');
+  if (musicSlider) {
+    musicSlider.addEventListener('input', (event) => {
+      const value = Number(event.target.value) / 100;
+      const { volume, muted, music: musicOn } = progress.data.audio;
+      progress.setAudio(volume, muted, musicOn, value);
+      music.setVolume(value);
+      screens.setSlider('music-volume', value, 'music-volume-value');
+    });
+  }
+
+  // --- Viewport ---------------------------------------------------------
+
+  function syncViewport() {
+    if (isGated()) return;
     starfield.resize();
     renderer.resize();
-    if (state.session) renderer.fit(state.session.table);
+    if (state.session && state.screen === 'game') renderer.fit(state.session.table);
     renderer.invalidateTable();
-  };
+  }
 
-  window.addEventListener('resize', syncViewport);
+  function scheduleViewportSync() {
+    if (viewportFrame) return;
+    viewportFrame = requestAnimationFrame(() => {
+      viewportFrame = 0;
+      syncViewport();
+    });
+  }
+
+  window.addEventListener('resize', scheduleViewportSync);
 
   // The canvas is resized by layout, never by the animation loop: reading the
   // layout every frame was one of the things stalling the render pipeline.
   if (typeof ResizeObserver === 'function') {
-    const observer = new ResizeObserver(syncViewport);
+    const observer = new ResizeObserver(scheduleViewportSync);
     observer.observe(tableCanvas);
   }
 
+  // --- Desktop-only gate ------------------------------------------------
+
+  function syncDesktopGate() {
+    const gated = isGated();
+    document.body.classList.toggle('is-gated', gated);
+
+    if (gated) {
+      const session = state.session;
+      if (session?.isPlaying) {
+        if (session.state === 'charging') session.cancelCharge();
+        session.pause();
+        gatePaused = true;
+      }
+      controller.reset();
+      return;
+    }
+
+    // Returning to a desktop width restores exactly the paused state that was
+    // interrupted; a manually opened pause overlay stays open.
+    if (gatePaused && state.session?.state === 'paused' && !screens.overlayOpen) {
+      state.session.resume();
+    }
+    gatePaused = false;
+    // If the language was changed on the gate while the level grid was hidden,
+    // rebuild it now that its thumbnails have a real size again.
+    if (state.screen === 'levels') screens.renderLevelGrid();
+    syncViewport();
+    requestAnimationFrame(syncViewport);
+  }
+
+  desktopQuery.addEventListener('change', syncDesktopGate);
+
+  // --- Keyboard ---------------------------------------------------------
+
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.screen === 'game') {
+    if (event.key !== 'Escape' || event.repeat) return;
+    if (isGated()) return;
+    // Escape is the browser's own way out of fullscreen; let it through.
+    if (document.fullscreenElement) return;
+
+    if (state.screen === 'settings') {
+      event.preventDefault();
+      closeSettings();
+      return;
+    }
+    if (screens.overlayOpen) {
+      if (screens.overlayKind === 'pause') {
+        event.preventDefault();
+        resumeGame();
+      }
+      return;
+    }
+    if (state.screen === 'game') {
       event.preventDefault();
       togglePause();
     }
   });
 
-  // Audio must be unlocked by a real gesture.
-  const unlockOnce = () => {
-    audio.unlock();
-    // Browsers only allow audible playback after a real gesture; this is the one
-    // place where the music is started by the player's first interaction.
-    music.start();
-    window.removeEventListener('pointerdown', unlockOnce);
-    window.removeEventListener('keydown', unlockOnce);
-  };
-  window.addEventListener('pointerdown', unlockOnce);
-  window.addEventListener('keydown', unlockOnce);
+  // --- Audio unlock -----------------------------------------------------
 
+  // Browsers only allow audible playback after a real gesture. Every gesture
+  // retries a blocked start; when music is already playing this is a no-op, so
+  // tracks never restart or stack.
+  const unlockAudio = () => {
+    audio.unlock();
+    music.retryIfNeeded();
+  };
+  // Capture phase: the context must exist before button handlers try to play
+  // a UI click, and before hover feedback runs on the same interaction.
+  window.addEventListener('pointerdown', unlockAudio, { passive: true, capture: true });
+  window.addEventListener('keydown', unlockAudio, { capture: true });
+
+  // --- Boot -------------------------------------------------------------
+
+  screens.setFullscreenSupported(fullscreenSupported);
+  screens.updateFullscreenControls(Boolean(document.fullscreenElement));
+  screens.updateAudioControls();
   state.screen = 'menu';
   screens.showMenu();
-  screens.updateSoundButton();
-  screens.updateMusicButton();
+  syncDesktopGate();
 
   let lastTimestamp = performance.now();
 
@@ -404,7 +587,7 @@ function boot() {
 
     let updateMs = 0;
     let renderMs = 0;
-    if (state.screen === 'game' && state.session) {
+    if (!isGated() && state.screen === 'game' && state.session) {
       const session = state.session;
       const beforeUpdate = performance.now();
       session.update(delta);
@@ -452,6 +635,9 @@ function boot() {
     renderer,
     perf,
     syncViewport,
+    screens,
+    setLanguage,
+    toggleFullscreen,
     get state() {
       return state;
     },

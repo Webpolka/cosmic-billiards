@@ -16,7 +16,8 @@ function defaultProgress(levelIds) {
     version: 1,
     unlocked: 1,
     levels,
-    audio: { volume: 0.7, muted: false, music: true },
+    audio: { volume: 0.7, muted: false, music: true, musicVolume: 0.7 },
+    language: 'ru',
   };
 }
 
@@ -33,10 +34,6 @@ export class Progress {
     this.storage = storage ?? null;
     this.levelIds = [...levelIds];
     this.data = this.load();
-  }
-
-  get defaults() {
-    return defaultProgress(this.levelIds);
   }
 
   load() {
@@ -79,6 +76,11 @@ export class Progress {
       base.audio.volume = Math.min(1, Math.max(0, toFiniteNumber(parsed.audio.volume, base.audio.volume)));
       base.audio.muted = parsed.audio.muted === true;
       base.audio.music = parsed.audio.music !== false;
+      base.audio.musicVolume = Math.min(1, Math.max(0, toFiniteNumber(parsed.audio.musicVolume, base.audio.musicVolume)));
+    }
+
+    if (parsed.language === 'ru' || parsed.language === 'en') {
+      base.language = parsed.language;
     }
 
     return base;
@@ -125,10 +127,17 @@ export class Progress {
     return improved;
   }
 
-  setAudio(volume, muted, music = this.data.audio.music) {
+  setAudio(volume, muted, music = this.data.audio.music, musicVolume = this.data.audio.musicVolume) {
     this.data.audio.volume = Math.min(1, Math.max(0, volume));
     this.data.audio.muted = muted;
     this.data.audio.music = music !== false;
+    this.data.audio.musicVolume = Math.min(1, Math.max(0, musicVolume));
+    this.save();
+  }
+
+  setLanguage(lang) {
+    if (lang !== 'ru' && lang !== 'en') return;
+    this.data.language = lang;
     this.save();
   }
 

@@ -20,13 +20,16 @@ const MIN_REPEAT_INTERVAL = 0.02;
  * are compressed first and then lifted here, which raises the perceived level
  * without letting peaks exceed full scale.
  */
-export const OUTPUT_GAIN = 1.7;
+const OUTPUT_GAIN = 1.7;
+
+/** Uniform lift for every synthesised effect voice. */
+const EFFECT_GAIN = 1.6;
 
 /** Peaks above this level (~-10 dBFS) are tamed by the shared compressor. */
 const COMPRESSOR_THRESHOLD = -10;
 
 /** Keeps the whole mix below 0 dBFS after the make-up gain. */
-const COMPRESSOR_RATIO = 8;
+const COMPRESSOR_RATIO = 6;
 
 export class AudioEngine {
   constructor() {
@@ -99,13 +102,26 @@ export class AudioEngine {
     this.output.connect(this.limiter);
     this.limiter.connect(this.context.destination);
     this.noiseBuffer = this.createNoiseBuffer();
+
+    // Prime the context with an inaudible buffer. Safari refuses to start the
+    // graph on the first gesture without it; other browsers simply no-op.
+    try {
+      const primer = this.context.createBufferSource();
+      primer.buffer = this.context.createBuffer(1, 1, this.context.sampleRate);
+      primer.connect(this.context.destination);
+      primer.start(0);
+    } catch {
+      /* the context is still usable without the primer */
+    }
+
     this.unlocked = true;
     return true;
   }
 
   unlock() {
     if (!this.ensureContext()) return false;
-    if (this.context.state === 'suspended') {
+    // Called from a real gesture; resume is best-effort and must never throw.
+    if (this.context.state !== 'running') {
       this.context.resume().catch(() => {});
     }
     return true;
@@ -157,16 +173,14 @@ export class AudioEngine {
     if (this.musicGain) this.musicGain.gain.value = this.musicVolume;
   }
 
-  get musicConnected() {
-    return Boolean(this.musicSource);
-  }
-
   get enabled() {
     return Boolean(this.context) && !this.muted;
   }
 
   /** Voice bookkeeping so repeated collisions cannot flood the graph. */
   claimVoice(name) {
+    // UI hover can fire before the first gesture has created the context.
+    if (!this.context) return false;
     const now = this.context.currentTime;
     const last = this.lastPlayed.get(name) ?? -1;
     if (now - last < MIN_REPEAT_INTERVAL) return false;
@@ -204,8 +218,9 @@ export class AudioEngine {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, sweepTo), start + duration);
     }
 
+    const effectGain = gain * EFFECT_GAIN;
     amp.gain.setValueAtTime(0.0001, start);
-    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), start + attack);
+    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, effectGain), start + attack);
     amp.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
     osc.connect(amp);
@@ -233,8 +248,9 @@ export class AudioEngine {
     }
 
     const amp = ctx.createGain();
+    const effectGain = gain * EFFECT_GAIN;
     amp.gain.setValueAtTime(0.0001, start);
-    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), start + 0.004);
+    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, effectGain), start + 0.004);
     amp.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
     source.connect(filter);

@@ -1,10 +1,11 @@
 /**
  * Cosmic Billiards service worker.
  *
- * The whole game is static: precaching the shell, every bundled asset, the
- * supplied icons/logo and the five music tracks makes it playable offline after
- * the first visit. Bump CACHE_VERSION whenever the shipped files change (a new
- * build always does); activate() deletes caches from older versions.
+ * The whole game is static: precaching the shell, every bundled asset and the
+ * supplied icons/logo makes it playable offline after the first visit. The
+ * soundtrack streams from the CDN and is intentionally outside the cache.
+ * Bump CACHE_VERSION whenever the shipped files change (a new build always
+ * does); activate() deletes caches from older versions.
  *
  * The PRECACHE marker is replaced by vite.config.js during `npm run build` with
  * the real contents of dist — bundling hashes file names, so the list cannot be
@@ -15,7 +16,7 @@
  * cache-first, which is safe because their URLs change with every build.
  */
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v7';
 const CACHE_NAME = `cosmic-billiards-${CACHE_VERSION}`;
 
 const PRECACHE = ['__PRECACHE__'];

@@ -2,40 +2,48 @@
  * Background music for the whole game.
  *
  * One HTMLAudioElement owns playback, so two tracks can never overlap even if
- * a fast click lands while a track is switching. The five provided tracks play
- * in order and wrap around; a short volume fade softens the seams.
+ * a fast click lands while a track is switching. The playlist is the supplied
+ * CDN collection from ./tracks.js; it plays in order and wraps around, with a
+ * short volume fade to soften the seams.
  *
- * The element is independent of the Web Audio graph, which keeps the music
- * running across level changes and while the synthesised effects are silent.
- * Its volume is always derived from the shared game volume, so the existing
- * slider controls music and effects together.
+ * The element is independent of the Web Audio effect graph, which keeps the
+ * music running across level changes and while the synthesised effects are
+ * silent. It is routed through the music `GainNode` when Web Audio is
+ * available, so the music slider is not capped by HTMLMediaElement.volume.
  */
 
 import { clamp } from '../core/math.js';
-
-/**
- * Music trim in the shared mix. The loudness itself comes from the Web Audio
- * bus in AudioEngine (compression + make-up gain), not from element.volume,
- * which is capped at 1.0 by the HTMLMediaElement API.
- */
-export const MUSIC_GAIN = 1;
+import { MUSIC_TRACKS as TRACK_URLS } from './tracks.js';
 
 const FADE_IN_SECONDS = 1.6;
 const FADE_OUT_SECONDS = 2.2;
 const FADE_STEP_MS = 50;
 
-export const MUSIC_TRACKS = [
-  { title: 'Galactic Vibes', src: 'assets/ogg/galactic-vibes_91669.ogg' },
-  { title: 'Celestial Serenity', src: 'assets/ogg/celestial-serenity_95143.ogg' },
-  { title: 'Galactic Groove', src: 'assets/ogg/galactic-groove_89591.ogg' },
-  { title: 'Celestial Sorrow', src: 'assets/ogg/celestial-sorrow_92621.ogg' },
-  { title: 'Kosmicheskaya Glubina', src: 'assets/ogg/kosmicheskaya-glubina-17-c6cafb.ogg' },
-];
+/** The supplied CDN playlist, normalised to `{ title, src }` entries. */
+export const MUSIC_TRACKS = Object.freeze(
+  TRACK_URLS.map((src) => ({
+    src,
+    title: (src.split('/').pop() ?? src).replace(/\.[a-z0-9]+$/i, ''),
+  })),
+);
 
-/** Pure queue helper: after the last track the first one plays again. */
+  /** Pure queue helper: after the last track the first one plays again. */
 export function nextTrackIndex(index, total = MUSIC_TRACKS.length) {
   if (total <= 0) return 0;
   return (index + 1) % total;
+}
+
+/** Fisher–Yates shuffle of track indices, optionally excluding one index. */
+export function shuffleTrackIndices(total, exclude = null) {
+  const indices = [];
+  for (let i = 0; i < total; i++) {
+    if (i !== exclude) indices.push(i);
+  }
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
+  return indices;
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -48,13 +56,17 @@ export class MusicPlayer {
     this.bus = bus;
     this.routed = false;
     this.appliedGain = 0;
-    this.index = 0;
+    this.index = this.tracks.length
+      ? Math.floor(Math.random() * this.tracks.length)
+      : 0;
+    this.remaining = this.shuffleIndices(this.index);
     this.fade = 1;
     this.fadeTimer = null;
     this.outroStarted = false;
     this.audio = null;
     this.elementCount = 0;
     this.blocked = false;
+    this.failed = false;
     this.errorStreak = 0;
   }
 
@@ -64,6 +76,9 @@ export class MusicPlayer {
     if (typeof Audio !== 'function') return null;
 
     const audio = new Audio();
+    // The CDN serves `Access-Control-Allow-Origin: *`; anonymous mode is what
+    // lets createMediaElementSource read the stream instead of silencing it.
+    audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
     audio.loop = false;
     audio.volume = 0;
@@ -73,6 +88,7 @@ export class MusicPlayer {
     audio.addEventListener('playing', () => {
       this.blocked = false;
       this.errorStreak = 0;
+      this.failed = false;
     });
 
     this.audio = audio;
@@ -100,14 +116,14 @@ export class MusicPlayer {
     const track = this.tracks[index];
     if (!audio || !track) return;
     this.outroStarted = false;
-    audio.src = new URL(track.src, document.baseURI).href;
+    audio.src = track.src;
     audio.load();
   }
 
-  /** Shared game volume × music trim × fade, applied on the audio bus. */
+  /** Music volume × fade, applied on the music bus (or the element fallback). */
   applyVolume() {
     if (!this.audio) return;
-    const gain = this.enabled ? clamp(this.volume * MUSIC_GAIN * this.fade, 0, 1) : 0;
+    const gain = this.enabled ? clamp(this.volume * this.fade, 0, 1) : 0;
     this.appliedGain = gain;
     if (this.routed && this.bus) {
       this.bus.setMusicVolume(gain);
@@ -149,7 +165,7 @@ export class MusicPlayer {
   start() {
     if (!this.enabled) return;
     const audio = this.ensureAudio();
-    if (!audio) return;
+    if (!audio || this.failed) return;
 
     if (this.bus?.context?.state === 'suspended') {
       this.bus.context.resume().catch(() => {});
@@ -166,6 +182,12 @@ export class MusicPlayer {
       }
     }
     this.fadeTo(1, FADE_IN_SECONDS);
+  }
+
+  /** Called by the gesture listener to recover from a blocked autoplay. */
+  retryIfNeeded() {
+    if (!this.enabled || this.failed) return;
+    if (!this.playing || this.blocked) this.start();
   }
 
   /** Stops playback completely and rewinds the current track. */
@@ -208,22 +230,59 @@ export class MusicPlayer {
     }
   }
 
+  /** Builds a fresh shuffled queue that does not start with `exclude`. */
+  shuffleIndices(exclude = null) {
+    return shuffleTrackIndices(this.tracks.length, exclude);
+  }
+
   handleEnded() {
-    this.index = nextTrackIndex(this.index, this.tracks.length);
-    this.loadTrack(this.index);
-    this.fade = 0;
-    this.applyVolume();
-    this.start();
+    if (this.tracks.length <= 1) {
+      if (this.audio) {
+        this.loadTrack(this.index);
+        this.fade = 0;
+        this.applyVolume();
+        if (this.enabled) this.start();
+      }
+      return;
+    }
+
+    // Never keep the just-finished track in the upcoming queue.
+    this.remaining = this.remaining.filter((index) => index !== this.index);
+    if (this.remaining.length === 0) {
+      this.remaining = this.shuffleIndices(this.index);
+    }
+    const next = this.remaining.shift();
+    if (next !== undefined) this.index = next;
+
+    if (this.audio) {
+      this.loadTrack(this.index);
+      this.fade = 0;
+      this.applyVolume();
+      if (this.enabled) this.start();
+    }
   }
 
   handleError() {
+    if (!this.audio) return;
     this.errorStreak += 1;
+    const track = this.tracks[this.index];
+    console.warn(`[CosmicBilliards] music track failed to load: ${track?.src ?? 'unknown'}`);
     // Skip at most one full lap; if every file fails, stop instead of looping.
     if (this.errorStreak >= this.tracks.length) {
+      this.failed = true;
       this.stop();
       return;
     }
-    this.handleEnded();
+    this.remaining = this.remaining.filter((index) => index !== this.index);
+    if (this.remaining.length === 0) {
+      this.remaining = this.shuffleIndices(this.index);
+    }
+    const next = this.remaining.shift();
+    if (next !== undefined) this.index = next;
+    this.loadTrack(this.index);
+    this.fade = 0;
+    this.applyVolume();
+    if (this.enabled) this.start();
   }
 
   get playing() {
@@ -235,6 +294,7 @@ export class MusicPlayer {
     return {
       enabled: this.enabled,
       blocked: this.blocked,
+      failed: this.failed,
       index: this.index,
       track: this.tracks[this.index]?.src ?? null,
       playing: this.playing,

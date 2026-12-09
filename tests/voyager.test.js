@@ -19,6 +19,11 @@ const BALL_DIAMETER = R * 2;
 const tables = new Map();
 for (const level of ACTIVE_LEVELS) tables.set(level.id, buildTable(level));
 
+// The campaign is classic 1..10 followed by the voyager tables renumbered
+// 11..20; voyager-specific expectations apply to the second block.
+const VOYAGER_ACTIVE = ACTIVE_LEVELS.filter((level) => level.id > CLASSIC_LEVELS.length);
+const voyagerId = (level) => level.id - CLASSIC_LEVELS.length;
+
 function centroidOf(points) {
   let x = 0;
   let y = 0;
@@ -102,27 +107,33 @@ function shootAt(table, origin, targetX, targetY, speed) {
 
 // --- Collection registry ---------------------------------------------------
 
-test('the new collection is active and the classic tables are kept but disabled', () => {
+test('the campaign combines both collections and keeps them in the registry', () => {
+  const campaign = getCollection('campaign');
   const voyager = getCollection('voyager');
   const classic = getCollection('classic');
-  assert.ok(voyager && classic, 'both collections must exist');
-  assert.equal(voyager.enabled, true);
+  assert.ok(campaign && voyager && classic, 'all collections must exist');
+  assert.equal(campaign.enabled, true);
+  assert.equal(voyager.enabled, false);
   assert.equal(classic.enabled, false);
   assert.equal(classic.levels.length, 10, 'the classic tables must not be deleted');
   assert.equal(voyager.levels.length, 10);
-  assert.equal(levelCount(), 10);
-  assert.deepEqual(ACTIVE_LEVELS, voyager.levels);
-  assert.equal(ACTIVE_LEVELS[0].collection, 'voyager');
-  assert.equal(getLevel(1).name, voyager.levels[0].name);
-  assert.equal(getLevel(11), null);
+  assert.equal(campaign.levels.length, 20);
+  assert.equal(levelCount(), 20);
+  assert.deepEqual(ACTIVE_LEVELS, campaign.levels);
+  assert.equal(ACTIVE_LEVELS[0].collection, 'campaign');
+  assert.equal(ACTIVE_LEVELS[10].collection, 'campaign');
+  assert.equal(getLevel(1).name, CLASSIC_LEVELS[0].name, 'classic tables keep their order');
+  assert.equal(getLevel(11).name, voyager.levels[0].name, 'voyager tables follow the classic set');
+  assert.equal(getLevel(21), null);
   assert.equal(COLLECTIONS.filter((c) => c.enabled).length, 1);
   assert.equal(CLASSIC_LEVELS.length, 10);
+  assert.equal(VOYAGER_ACTIVE.length, 10);
 });
 
 test('all ten new tables have a different outline, not just different clutter', () => {
   const signatures = new Set();
   let nonRectangular = 0;
-  for (const level of ACTIVE_LEVELS) {
+  for (const level of VOYAGER_ACTIVE) {
     const vertices = level.shape.vertices;
     assert.ok(vertices.length >= 3, `level ${level.id} has no outline`);
     const signature = vertices.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(';');
@@ -151,7 +162,7 @@ test('every new table is playable geometry with two jaws per pocket', () => {
 });
 
 test('new pockets are 1.5–1.8 ball diameters wide', () => {
-  for (const level of ACTIVE_LEVELS) {
+  for (const level of VOYAGER_ACTIVE) {
     const table = tables.get(level.id);
     for (const pocket of table.pockets) {
       const diameter = pocket.r * 2;
@@ -183,14 +194,14 @@ function layoutSignature(balls) {
 }
 
 test('каждый из десяти уровней имеет собственную расстановку шаров', () => {
-  assert.equal(Object.keys(VOYAGER_RACKS).length, ACTIVE_LEVELS.length);
+  assert.equal(Object.keys(VOYAGER_RACKS).length, VOYAGER_ACTIVE.length);
   const signatures = new Map();
   const triangleSignature = layoutSignature(triangleRack(0, 0, 10));
 
-  for (const level of ACTIVE_LEVELS) {
-    const rack = VOYAGER_RACKS[level.id];
+  for (const level of VOYAGER_ACTIVE) {
+    const rack = VOYAGER_RACKS[voyagerId(level)];
     assert.ok(Array.isArray(rack) && rack.length === 10, `level ${level.id}: expected 10 object balls`);
-    assert.deepEqual(level.balls, rackFor(level.id), `level ${level.id} does not use its authored rack`);
+    assert.deepEqual(level.balls, rackFor(voyagerId(level)), `level ${level.id} does not use its authored rack`);
     assert.equal(new Set(rack.map((ball) => ball.number)).size, 10, `level ${level.id}: duplicate numbers`);
 
     const signature = layoutSignature(rack);
@@ -202,8 +213,8 @@ test('каждый из десяти уровней имеет собствен�
 });
 
 test('расстановки не являются стандартным треугольником и не сбиваются в одну точку', () => {
-  for (const level of ACTIVE_LEVELS) {
-    const rack = VOYAGER_RACKS[level.id];
+  for (const level of VOYAGER_ACTIVE) {
+    const rack = VOYAGER_RACKS[voyagerId(level)];
     const xs = rack.map((ball) => ball.x);
     const ys = rack.map((ball) => ball.y);
     const width = Math.max(...xs) - Math.min(...xs);
