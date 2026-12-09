@@ -947,8 +947,9 @@ kbd {
 /* --- Game HUD ----------------------------------------------------------- */
 
 #screen-game {
-  position: relative;
+  position: absolute;
   overflow: hidden;
+  transform: none;
 }
 
 .hud {
