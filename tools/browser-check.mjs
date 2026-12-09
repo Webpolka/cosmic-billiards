@@ -330,6 +330,7 @@ async function main() {
       };
       const read = (slider) => ({
         master: api.audio.master.gain.value,
+        ui: api.audio.uiBus.gain.value,
         music: api.audio.musicGain.gain.value,
         applied: api.music.appliedGain,
         element: api.music.audio.volume,
@@ -356,7 +357,7 @@ async function main() {
         element: api.music.audio.volume,
       };
       api.audio.setMuted(true);
-      const muted = { effects: api.audio.master.gain.value, music: api.audio.musicGain.gain.value };
+      const muted = { effects: api.audio.master.gain.value, ui: api.audio.uiBus.gain.value, music: api.audio.musicGain.gain.value };
       api.audio.setMuted(false);
       set(sfx, 35);
       set(musicSlider, 70);
@@ -364,18 +365,20 @@ async function main() {
     })()`);
     check(
       'регулятор эффектов управляет только шиной эффектов',
-      Math.abs(buses.sfxHalf.master - 0.5) < 0.01 && Math.abs(buses.sfxHalf.stored - 0.5) < 1e-6
+      Math.abs(buses.sfxHalf.master - 0.5) < 0.01 && Math.abs(buses.sfxHalf.ui - 0.5) < 0.01
+        && Math.abs(buses.sfxHalf.stored - 0.5) < 1e-6
         && Math.abs(buses.sfxHalf.music - 1) < 0.01 && buses.sfxHalf.label === '50%',
       JSON.stringify(buses.sfxHalf),
     );
     check(
       '0% эффектов — тишина эффектов, музыка не тронута',
-      buses.sfxSilent.master === 0 && buses.sfxSilent.music > 0.5,
+      buses.sfxSilent.master === 0 && buses.sfxSilent.ui === 0 && buses.sfxSilent.music > 0.5,
       JSON.stringify(buses.sfxSilent),
     );
     check(
       'регулятор музыки управляет только музыкальной шиной',
       Math.abs(buses.musicLow.music - 0.35) < 0.01 && Math.abs(buses.musicLow.master - 1) < 0.01
+        && Math.abs(buses.musicLow.ui - 1) < 0.01
         && Math.abs(buses.musicLow.stored - 0.35) < 1e-6 && buses.musicLow.label === '35%',
       JSON.stringify(buses.musicLow),
     );
@@ -386,7 +389,7 @@ async function main() {
     );
     check(
       'музыка усилена Web Audio GainNode, element.volume остаётся 1',
-      buses.nodes.routed === true && buses.nodes.element === 1 && buses.nodes.outputGain > 1,
+      buses.nodes.routed === true && buses.nodes.element === 1 && buses.nodes.outputGain <= 1,
       JSON.stringify(buses.nodes),
     );
     check(
@@ -397,8 +400,77 @@ async function main() {
     );
     check(
       'выключение эффектов не глушит музыку',
-      buses.muted.effects === 0 && buses.muted.music > 0.5,
+      buses.muted.effects === 0 && buses.muted.ui === 0 && buses.muted.music > 0.5,
       JSON.stringify(buses.muted),
+    );
+
+    // Real signal check: a strong collision at 40%/40% must be measurable on
+    // the SFX bus, a quiet collision must not be gated away, and the final
+    // limiter output must stay below full scale.
+    const sfxSignal = await cdp.evaluate(`(async () => {
+      const api = window.__cosmicBilliards;
+      const audio = api.audio;
+      const ctx = audio.context;
+      audio.setMuted(false);
+      audio.setVolume(0.4);
+      const musicSlider = document.getElementById('music-volume');
+      musicSlider.value = '40';
+      musicSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      if (api.music.fadeTimer) clearInterval(api.music.fadeTimer);
+      api.music.fadeTimer = null;
+      api.music.fade = 1;
+      api.music.applyVolume();
+      audio.unlock();
+      await ctx.resume();
+
+      const before = audio.voices.get('ball') ?? 0;
+      audio.playBallImpact(12);
+      const quietClaimed = (audio.voices.get('ball') ?? 0) > before;
+      await new Promise((resolve) => setTimeout(resolve, 160));
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0;
+      const silent = ctx.createGain();
+      silent.gain.value = 0;
+      audio.limiter.connect(analyser);
+      analyser.connect(silent);
+      silent.connect(ctx.destination);
+      let peak = 0;
+      const read = () => {
+        const data = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(data);
+        for (const value of data) peak = Math.max(peak, Math.abs(value));
+      };
+      const timer = setInterval(read, 8);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      audio.playBallImpact(1600);
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      clearInterval(timer);
+      read();
+      audio.limiter.disconnect(analyser);
+      analyser.disconnect();
+      silent.disconnect();
+      return {
+        quietClaimed,
+        peak,
+        sfxBusGain: audio.sfxBus.gain.value,
+        musicGain: audio.musicGain.gain.value,
+        highpass: audio.sfxHighPass.frequency.value,
+        presence: audio.sfxPresence.gain.value,
+      };
+    })()`);
+    check(
+      'тихое столкновение не отбрасывается порогом звука',
+      sfxSignal.quietClaimed,
+      JSON.stringify(sfxSignal),
+    );
+    check(
+      'удар слышен при 40%/40% и финальный выход не клиппирует',
+      sfxSignal.peak > 0.1 && sfxSignal.peak < 0.95
+        && sfxSignal.sfxBusGain > 1 && Math.abs(sfxSignal.musicGain - 0.4) < 0.01
+        && sfxSignal.highpass > 0 && sfxSignal.presence > 0,
+      JSON.stringify(sfxSignal),
     );
 
     const playlist = await cdp.evaluate(`(async () => {

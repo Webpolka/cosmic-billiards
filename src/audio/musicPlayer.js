@@ -17,7 +17,7 @@ import { MUSIC_TRACKS as TRACK_URLS } from './tracks.js';
 
 const FADE_IN_SECONDS = 1.6;
 const FADE_OUT_SECONDS = 2.2;
-const FADE_STEP_MS = 50;
+const FADE_STEP_MS = 16;
 
 /** The supplied CDN playlist, normalised to `{ title, src }` entries. */
 export const MUSIC_TRACKS = Object.freeze(
@@ -116,6 +116,13 @@ export class MusicPlayer {
     const track = this.tracks[index];
     if (!audio || !track) return;
     this.outroStarted = false;
+    // Stop the previous decoder before swapping the source so two tracks can
+    // never overlap while the new one buffers.
+    try {
+      audio.pause();
+    } catch {
+      /* the element may not have metadata yet */
+    }
     audio.src = track.src;
     audio.load();
   }
