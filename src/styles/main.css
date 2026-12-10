@@ -4,6 +4,18 @@
    ========================================================================= */
 
 :root {
+  /* Shared corner grid for the two top-corner controls of the main menu:
+     the portal button (fixed, top-left) and the language switch (topbar,
+     top-right). One source of truth so both keep identical distances from
+     the top and side edges at every viewport width. */
+  --corner-inset-x: clamp(20px, 2.4vw, 28px);
+  --corner-inset-y: clamp(20px, 2.6vh, 28px);
+  /* Menu screen padding, lifted to variables so the topbar can be pinned
+     to the corner grid above. The top inset is floored by the corner inset
+     so the computed pin margin below never goes negative. */
+  --menu-pad-x: clamp(22px, 3.6vw, 58px);
+  --menu-pad-y: clamp(var(--corner-inset-y), 3.4vh, 34px);
+
   /* Surfaces */
   --bg: #04060e;
   --line: rgba(125, 170, 235, 0.16);
@@ -42,8 +54,44 @@ body {
   height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow-x: hidden;
   overscroll-behavior: none;
+}
+
+body {
+  overflow-y: hidden;
+}
+
+/* On the mobile gate the page must be able to scroll horizontally when the
+   viewport is narrower than the gate's 320px minimum (see .desktop-gate).
+   The viewport scroller is <html>, so it carries overflow-x: auto while
+   gated, and <body> must stay overflow: visible — a non-visible overflow
+   on body stops the viewport propagation. The app is display:none on the
+   gate, so nothing else can overflow. */
+/* NOTE: on <body> BOTH axes must stay visible — when one axis is hidden/
+   scroll/auto and the other is visible, the visible axis computes to
+   auto, which clips the gate's horizontal overflow instead of letting
+   the viewport scroll. <html> (the viewport scroller) keeps overflow-y:
+   hidden so no vertical scrollbar appears; the gate is exactly one
+   viewport tall and the app is display:none, so nothing overflows
+   vertically anyway. */
+html.is-gated {
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* No reserved scrollbar gutter: the gate never scrolls vertically, and
+     a stable gutter would shrink the 320px client width by the scrollbar
+     width (22px in the emulated mobile Chrome), making the 320px minimum
+     look like horizontal overflow at exactly 320px viewports. */
+  scrollbar-gutter: auto;
+}
+
+body.is-gated {
+  overflow: visible;
+  /* Height follows <html> (100%) while gated; see the mobile media query. */
+  /* Height must follow the viewport while gated: the base rule sets
+     height:100%, and on the gate the page is exactly one viewport tall. */
+  height: 100dvh;
+  max-height: 100dvh;
 }
 
 body {
@@ -71,12 +119,17 @@ body {
   pointer-events: none;
 }
 
-/* Soft cinematic vignette above the background, below the UI. */
+/* Soft cinematic vignette above the background, below the UI.
+   It must stay under #app (z-index: 1): with a higher z-index it painted
+   over the whole interface and visibly dimmed the corner controls
+   (language switch, portal button), no matter how bright their own
+   styles were. z-index: 0 keeps it over the starfield canvases (also
+   z-index: 0, earlier in the document) and under every UI layer. */
 body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 2;
+  z-index: 0;
   pointer-events: none;
   box-shadow: inset 0 0 220px rgba(0, 0, 0, 0.72);
 }
@@ -327,6 +380,26 @@ body::after {
   backdrop-filter: blur(14px);
 }
 
+/* Main-menu switch only: solid surface (no backdrop blur). The actual
+   dimming came from the body::after vignette painting over the UI — now
+   fixed at the source; see that rule. */
+#screen-menu .lang-badge {
+  border-color: var(--line-strong);
+  background: #0b1224;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: none;
+}
+
+/* Inactive option on the main menu reads at full-strength dim text
+   instead of the faint tone meant for secondary labels elsewhere. */
+#screen-menu .lang-badge .lang-option {
+  color: var(--text-dim);
+}
+#screen-menu .lang-badge .lang-option.is-active,
+#screen-menu .lang-badge .lang-option[aria-pressed="true"] {
+  color: #04121d;
+}
+
 .lang-option {
   appearance: none;
   border: 0;
@@ -347,6 +420,10 @@ body::after {
   background: rgba(255, 255, 255, 0.06);
 }
 
+#screen-menu .lang-badge .lang-option:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .lang-option.is-active,
 .lang-option[aria-pressed="true"] {
   color: #04121d;
@@ -362,7 +439,7 @@ body::after {
 /* --- Main menu ---------------------------------------------------------- */
 
 #screen-menu {
-  padding: clamp(22px, 3.4vh, 34px) clamp(22px, 3.6vw, 58px) clamp(18px, 2.6vh, 28px);
+  padding: var(--menu-pad-y) var(--menu-pad-x) clamp(18px, 2.6vh, 28px);
   background:
     radial-gradient(900px 520px at 78% 38%, rgba(91, 216, 255, 0.08), transparent 65%),
     radial-gradient(700px 420px at 18% 90%, rgba(167, 139, 250, 0.08), transparent 65%);
@@ -1574,88 +1651,85 @@ input[type="range"]:focus-visible {
     display: none;
   }
 
+  /* The gate has no card: the title, badge and description float directly on
+     the existing cosmic background. The inner column never shrinks below the
+     320px minimum width — narrower viewports scroll horizontally instead
+     (body.is-gated allows the horizontal overflow). */
   .desktop-gate {
-    position: fixed;
-    inset: 0;
+    /* In-flow (not fixed/absolute) so the 320px minimum actually extends
+       the document's scrollable overflow on narrower viewports; positioned
+       boxes do not contribute to it. The width is border-box (global rule),
+       so min-width: 320px is the full box width including padding. */
+    position: relative;
     z-index: 100;
     display: grid;
     place-items: center;
-    padding: 22px;
-    background:
-      radial-gradient(520px 420px at 50% -6%, rgba(64, 118, 255, 0.22), transparent 62%),
-      radial-gradient(420px 340px at 90% 110%, rgba(150, 90, 255, 0.16), transparent 62%),
-      linear-gradient(180deg, #04060e, #060a16);
+    width: 100%;
+    min-width: 320px;
+    height: 100vh;
+    height: 100dvh;
+    padding: 84px 22px 22px;
   }
 
-  .gate-card {
-    position: relative;
+  /* The gate's height is exactly one viewport (100dvh). The document must
+     not be taller than that, otherwise a vertical scrollbar appears and
+     eats 22px of the client width in headless/emulated Chrome (and 15px
+     on desktop), which makes a 320px viewport look like it overflows.
+     (overflow-x is handled by the top-of-file gate rules above.) */
+  html.is-gated,
+  html.is-gated body {
+    height: 100%;
+    max-height: 100%;
+  }
+
+  /* Pin the gate to the visual viewport height so the classic-scrollbar
+     width never enters the horizontal budget at exactly 320px. */
+  .desktop-gate {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  .desktop-gate::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(520px 420px at 50% -6%, rgba(64, 118, 255, 0.22), transparent 62%),
+      radial-gradient(420px 340px at 90% 110%, rgba(150, 90, 255, 0.16), transparent 62%);
+  }
+
+  .gate-inner {
+    /* No min-width here: the 320px minimum lives on .desktop-gate itself.
+       A min-width on the inner column would add the gate's 44px of
+       horizontal padding on top of it (320 + 44 = 364 > 320 viewport). */
     width: min(430px, 100%);
-    max-height: calc(100vh - 44px);
-    max-height: calc(100dvh - 44px);
+    max-height: calc(100dvh - 106px);
+    margin: auto;
     overflow-y: auto;
-    padding: 40px 26px 30px;
-    border: 1px solid var(--line);
-    border-radius: 26px;
-    background: linear-gradient(158deg, rgba(22, 32, 57, 0.94), rgba(7, 11, 22, 0.97));
-    box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    backdrop-filter: blur(18px);
     text-align: center;
   }
 
-  .gate-lang {
-    position: absolute;
-    top: 14px;
-    right: 14px;
-  }
-
-  .gate-logo {
-    display: block;
-    width: min(210px, 72%);
-    height: auto;
-    margin: 0 auto 8px;
-    filter: drop-shadow(0 18px 32px rgba(73, 214, 255, 0.2));
-    pointer-events: none;
-  }
-
-  .gate-card .eyebrow {
-    justify-content: center;
-    font-size: 9.5px;
-    letter-spacing: 0.26em;
-  }
-
-  .gate-card .eyebrow::before {
-    display: none;
-  }
-
-  .gate-card h1 {
-    margin: 14px 0 10px;
-    font-size: clamp(23px, 6.4vw, 29px);
+  /* The game title is the hero of the gate: large, in two stacked rows,
+     mirroring the main-menu title treatment (no logo image). */
+  .gate-inner h1 {
+    margin: 0;
+    font-size: clamp(52px, 15vw, 84px);
     font-weight: 800;
-    line-height: 1.18;
-    letter-spacing: -0.02em;
+    line-height: 1.02;
+    letter-spacing: -0.01em;
+  }
+
+  .gate-title-line {
+    display: block;
   }
 
   .gate-text {
-    max-width: 330px;
-    margin: 0 auto;
+    max-width: 360px;
+    margin: 22px auto 0;
     color: var(--text-dim);
-    font-size: 13px;
-    line-height: 1.6;
-  }
-
-  .gate-width {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 20px;
-    padding: 8px 14px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    color: var(--text-faint);
-    font-size: 9.5px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-size: 14.5px;
+    line-height: 1.65;
   }
 }
 
@@ -1833,20 +1907,20 @@ input[type="range"]:focus-visible {
 /* Slim scrollbars for the scrolling screens. */
 #screen-levels,
 #screen-settings,
-.gate-card {
+.gate-inner {
   scrollbar-width: thin;
   scrollbar-color: rgba(125, 170, 235, 0.28) transparent;
 }
 
 #screen-levels::-webkit-scrollbar,
 #screen-settings::-webkit-scrollbar,
-.gate-card::-webkit-scrollbar {
+.gate-inner::-webkit-scrollbar {
   width: 9px;
 }
 
 #screen-levels::-webkit-scrollbar-thumb,
 #screen-settings::-webkit-scrollbar-thumb,
-.gate-card::-webkit-scrollbar-thumb {
+.gate-inner::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: rgba(125, 170, 235, 0.26);
 }
@@ -1859,4 +1933,117 @@ input[type="range"]:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* --- Portal link (Go to Universe) ---------------------------------------- */
+/* Single fixed navigation element in the top-left corner, mirrored by the
+   language switch in the top-right of the menu. Both sit on the same
+   --corner-inset grid (see :root) so their edge distances agree exactly.
+   The early-boot lang gate hides the app (not this link's styles) until
+   translations are applied. */
+.portal-link {
+  position: fixed;
+  top: calc(var(--corner-inset-y) + env(safe-area-inset-top, 0px));
+  left: calc(var(--corner-inset-x) + env(safe-area-inset-left, 0px));
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 10px 18px 10px 14px;
+  border: 1px solid rgba(125, 195, 255, 0.45);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(61, 200, 246, 0.22), rgba(167, 139, 250, 0.2)), rgba(8, 12, 26, 0.82);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(91, 216, 255, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.portal-link:hover {
+  transform: translateY(-2px);
+  border-color: rgba(155, 220, 255, 0.75);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5), 0 0 32px rgba(91, 216, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.portal-link:active { transform: translateY(0) scale(0.98); }
+.portal-link:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+/* The portal button is only offered from the main menu. Screens flips
+   body.portal-visible as screens change; on the mobile gate it is always
+   shown. The gate class is only set below 768px, so this never leaks onto
+   desktop game screens. */
+body:not(.portal-visible):not(.is-gated) .portal-link {
+  display: none;
+}
+.portal-arrow {
+  width: 24px; height: 24px; flex: none;
+  filter: drop-shadow(0 0 7px rgba(91, 216, 255, 0.7)) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+  transition: transform 0.2s var(--ease-out);
+}
+.portal-link:hover .portal-arrow { transform: translateX(-3px); }
+
+/* Gate badge (Desktop Only / Только для компьютера): sits well below the
+   two-line title with a clear gap, above the description. */
+.gate-badge {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-top: 34px; padding: 9px 20px;
+  border: 1px solid rgba(91, 216, 255, 0.45); border-radius: 999px;
+  background: linear-gradient(135deg, rgba(61, 200, 246, 0.2), rgba(167, 139, 250, 0.18));
+  color: #bdefff; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  box-shadow: 0 0 20px rgba(91, 216, 255, 0.16);
+}
+/* Gate title mirrors the menu hero gradient (no logo on the gate). */
+#desktop-gate h1 {
+  background: linear-gradient(102deg, #ffffff 12%, #b9ecff 46%, #c4b5fd 96%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* --- Fullscreen welcome --------------------------------------------------- */
+.fs-welcome {
+  position: fixed; inset: 0; z-index: 80;
+  display: grid; place-items: center; padding: 22px;
+  background: radial-gradient(700px 480px at 50% 30%, rgba(91, 216, 255, 0.1), transparent 65%), rgba(3, 5, 12, 0.66);
+  backdrop-filter: blur(10px);
+  animation: overlay-in 0.2s ease both;
+}
+.fs-welcome[hidden] { display: none !important; }
+.is-gated .fs-welcome { display: none !important; }
+.fs-welcome-card {
+  width: min(520px, 100%);
+  padding: 34px 32px 28px;
+  border: 1px solid var(--line-strong); border-radius: 26px;
+  background: linear-gradient(165deg, rgba(24, 38, 68, 0.97), rgba(7, 10, 20, 0.98));
+  box-shadow: 0 44px 100px rgba(0, 0, 0, 0.68), 0 0 46px rgba(91, 216, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-align: center;
+  animation: card-in 0.28s var(--ease-out) both;
+}
+.fs-welcome-icon {
+  width: 44px; height: 44px; margin: 0 auto 14px; display: block;
+  fill: none; stroke: var(--cyan); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 10px rgba(91, 216, 255, 0.55));
+}
+.fs-welcome-card h2 {
+  margin: 0 0 12px; font-size: clamp(22px, 3vw, 30px); font-weight: 800;
+  letter-spacing: 0.06em;
+  background: linear-gradient(102deg, #ffffff 12%, #b9ecff 50%, #c4b5fd 96%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.fs-welcome-card p { margin: 0 auto 22px; max-width: 430px; color: var(--text-dim); font-size: 14px; line-height: 1.65; }
+.fs-welcome-ok { min-width: 180px; }
+
+/* The language switch sits in the menu's topbar; pin it to the same corner
+   grid as the portal button so both controls share identical edge
+   distances at every width. (Its base padding comes from #screen-menu;
+   the drift this removes is the clamp() viewport scaling.) */
+#screen-menu .topbar .lang-badge {
+  margin-top: calc(var(--corner-inset-y) - var(--menu-pad-y));
+  margin-right: calc(var(--corner-inset-x) - var(--menu-pad-x));
+}
+@media (max-width: 767.98px) {
+  .portal-link { font-size: 12.5px; padding: 9px 14px 9px 11px; }
 }

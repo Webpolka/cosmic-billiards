@@ -60,8 +60,27 @@ test('заглушка, настройки и игровая панель пер
   for (const id of ['desktop-gate', 'screen-settings', 'hud', 'screen-levels']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(html, /data-i18n="gateTitle"/);
+  // Gate title is authored text (Cosmic / Billiards in two rows), not an
+  // i18n key: the game name is identical in both languages.
+  assert.match(html, /class="gate-title-line">Cosmic</);
+  assert.match(html, /class="gate-title-line">Billiards</);
   assert.match(html, /data-i18n="gateText"/);
+  assert.match(html, /data-i18n="gateBadge"/);
+  assert.match(html, /class="portal-link"/);
+  assert.match(html, /data-i18n="goToUniverse"/);
+  // Portal arrow is an inline filled SVG (not a text arrow character), and
+  // the button starts visible only on the main menu.
+  assert.match(html, /class="portal-arrow"[^>]*>[\s\S]*?<path fill="url\(#portalArrowGrad\)"/);
+  assert.match(html, /<body class="portal-visible">/);
+  // The mobile gate carries no language switcher of its own.
+  const gateSection = html.match(/<section id="desktop-gate"[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(gateSection, /lang-badge|data-lang=/);
+  assert.doesNotMatch(gateSection, /gate-card|gate-width/);
+  assert.match(html, /id="fs-welcome"/);
+  assert.match(html, /data-i18n="fullscreenTitle"/);
+  assert.match(html, /data-i18n="fullscreenText"/);
+  assert.match(html, /id="fs-welcome-ok"/);
+  assert.match(html, /data-lang-boot|langBoot/);
   assert.match(html, /data-i18n="sound"/);
   assert.match(html, /data-i18n="music"/);
   assert.match(html, /data-i18n="fullscreen"/);
@@ -98,6 +117,6 @@ test('t подставляет параметры и откатывается н
   assert.equal(t('en', 'progressSub', { done: 3, total: 20 }), '3 of 20 tables');
   assert.equal(t('ru', 'progressSub', { done: 3, total: 20 }), '3 из 20 столов');
   assert.equal(t('en', 'retry'), 'Retry');
-  assert.equal(t('de', 'retry'), 'Повторить', 'неизвестный язык получает русский запасной вариант');
+  assert.equal(t('de', 'retry'), 'Retry', 'неизвестный язык получает английский запасной вариант (язык по умолчанию)');
   assert.equal(t('en', 'missing.key'), 'missing.key', 'неизвестный ключ не ломает интерфейс');
 });

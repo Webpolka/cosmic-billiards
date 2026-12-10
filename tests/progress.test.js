@@ -29,7 +29,8 @@ test('a fresh profile unlocks only the first level', () => {
   assert.equal(progress.isUnlocked(1), true);
   assert.equal(progress.isUnlocked(2), false);
   assert.equal(progress.totalStars, 0);
-  assert.equal(progress.data.audio.volume, 0.7);
+  assert.equal(progress.data.audio.volume, 0.5);
+  assert.equal(progress.data.audio.musicVolume, 0.25);
 });
 
 test('a result unlocks the next level, stores stars and keeps the best score', () => {

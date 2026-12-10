@@ -1,6 +1,27 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
+  <script>
+    /* Early locale resolution: runs before first paint so the interface never
+       flashes in the wrong language. URL ?lang= wins, then the saved
+       preference, then English. The module boot (src/main.js) re-reads this. */
+    (function () {
+      var lang = 'en';
+      try {
+        var q = new URLSearchParams(location.search).get('lang');
+        if (q === 'ru' || q === 'en') lang = q;
+        else {
+          var raw = localStorage.getItem('cosmic-billiards.progress.v1');
+          if (raw) {
+            var saved = JSON.parse(raw).language;
+            if (saved === 'ru' || saved === 'en') lang = saved;
+          }
+        }
+      } catch (e) { /* storage blocked: English default */ }
+      document.documentElement.lang = lang;
+      document.documentElement.dataset.langBoot = lang;
+    })();
+  </script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Cosmic Billiards — бильярдная игра с настоящей физикой, кампанией из двадцати столов и космическим оформлением." data-i18n-content="metaDescription">
@@ -16,9 +37,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Cosmic Billiards">
 </head>
-<body>
+<body class="portal-visible">
   <canvas id="starfield" aria-hidden="true"></canvas>
   <canvas id="meteors" aria-hidden="true"></canvas>
+
+  <!-- Cosmic Games portal: shown only on the main menu (and on the mobile
+       gate); hidden while a level runs. Class is kept in sync by Screens. -->
+  <a class="portal-link" href="https://webpolka.github.io/cosmic-games/?lang=en">
+    <svg class="portal-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="portalArrowGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8fdcff"/><stop offset="0.55" stop-color="#5bd8ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path fill="url(#portalArrowGrad)" stroke="rgba(255,255,255,0.4)" stroke-width="0.7" stroke-linejoin="round" d="M10.2 4.6 3.2 12l7 7.4v-4.9h9.7a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-9.7z"/></svg>
+    <span data-i18n="goToUniverse"></span>
+  </a>
 
   <main id="app">
     <!-- ================= Main menu ================= -->
@@ -142,8 +170,8 @@
                 <label class="setting-label" for="sfx-volume" data-i18n="sfxVolume"></label>
               </div>
               <div class="slider-wrap">
-                <input id="sfx-volume" type="range" min="0" max="100" value="70" aria-label="Громкость эффектов" data-i18n-aria="sfxVolume">
-                <output class="slider-value" id="sfx-volume-value" for="sfx-volume">70%</output>
+                <input id="sfx-volume" type="range" min="0" max="100" value="50" aria-label="Громкость эффектов" data-i18n-aria="sfxVolume">
+                <output class="slider-value" id="sfx-volume-value" for="sfx-volume">50%</output>
               </div>
             </div>
 
@@ -163,8 +191,8 @@
                 <label class="setting-label" for="music-volume" data-i18n="musicVolume"></label>
               </div>
               <div class="slider-wrap">
-                <input id="music-volume" type="range" min="0" max="100" value="70" aria-label="Громкость музыки" data-i18n-aria="musicVolume">
-                <output class="slider-value" id="music-volume-value" for="music-volume">70%</output>
+                <input id="music-volume" type="range" min="0" max="100" value="25" aria-label="Громкость музыки" data-i18n-aria="musicVolume">
+                <output class="slider-value" id="music-volume-value" for="music-volume">25%</output>
               </div>
             </div>
           </section>
@@ -249,17 +277,11 @@
   </main>
 
   <!-- ================= Desktop-only gate ================= -->
-  <section id="desktop-gate" class="desktop-gate" aria-labelledby="gate-title" aria-label="Игра предназначена для компьютеров" data-i18n-aria="gateAria">
-    <div class="gate-card">
-      <div class="lang-badge gate-lang" role="group" aria-label="Язык" data-i18n-aria="language">
-        <button type="button" class="lang-option" data-lang="ru" aria-label="Русский" data-i18n-aria="languageRu">RU</button>
-        <button type="button" class="lang-option" data-lang="en" aria-label="English" data-i18n-aria="languageEn">EN</button>
-      </div>
-      <img class="gate-logo" src="/assets/images/alyona-logo.png" width="1024" height="683" alt="" decoding="async" draggable="false">
-      <p class="eyebrow" data-i18n="menuEyebrow"></p>
-      <h1 id="gate-title" data-i18n="gateTitle"></h1>
+  <section id="desktop-gate" class="desktop-gate" aria-labelledby="gate-title" aria-label="Cosmic Billiards — Desktop Only">
+    <div class="gate-inner">
+      <h1 id="gate-title"><span class="gate-title-line">Cosmic</span> <span class="gate-title-line">Billiards</span></h1>
+      <span class="gate-badge" data-i18n="gateBadge">Desktop Only</span>
       <p class="gate-text" data-i18n="gateText"></p>
-      <span class="gate-width"><span aria-hidden="true">≥</span><span data-i18n="gateWidth"></span></span>
     </div>
   </section>
 
@@ -267,6 +289,16 @@
     <div class="overlay-card" id="overlay-card" role="dialog" aria-modal="true"></div>
   </div>
 
+
+  <!-- ================= Fullscreen welcome ================= -->
+  <div id="fs-welcome" class="fs-welcome" hidden>
+    <div class="fs-welcome-card" role="dialog" aria-modal="true" aria-labelledby="fs-welcome-title">
+      <svg class="fs-welcome-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      <h2 id="fs-welcome-title" data-i18n="fullscreenTitle">FULLSCREEN MODE</h2>
+      <p data-i18n="fullscreenText"></p>
+      <button type="button" class="btn btn-primary btn-lg fs-welcome-ok" id="fs-welcome-ok" data-i18n="ok">OK</button>
+    </div>
+  </div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

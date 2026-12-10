@@ -3,7 +3,7 @@
   "name": "Cosmic Billiards",
   "short_name": "Billiards",
   "description": "Космическая аркадная игра в бильярд с десятью необычными столами, реальной физикой и точным прицелом.",
-  "lang": "ru",
+  "lang": "en",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",

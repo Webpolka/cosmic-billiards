@@ -11,7 +11,7 @@ import { formatTime } from '../core/math.js';
 import { getLevel, ACTIVE_LEVELS, activeCollection } from '../game/collections.js';
 import { BALL_COLORS, isStriped } from '../game/levels.js';
 import { renderThumbnail } from '../render/thumbnail.js';
-import { applyTranslations, t } from '../i18n.js';
+import { applyTranslations, portalHref, t } from '../i18n.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -103,7 +103,7 @@ export class Screens {
   // --- Language ---------------------------------------------------------
 
   currentLang() {
-    return this.progress.data.language ?? 'ru';
+    return this.progress.data.language ?? 'en';
   }
 
   applyLanguage() {
@@ -119,6 +119,9 @@ export class Screens {
     this.updateSwitchLabels();
     this.updateFullscreenControls(Boolean(document.fullscreenElement));
     this.updateBallChipLabels();
+    document.querySelectorAll('.portal-link').forEach((link) => {
+      link.setAttribute('href', portalHref(lang));
+    });
     if (this.current === 'levels') this.renderLevelGrid();
   }
 
@@ -167,6 +170,15 @@ export class Screens {
     next.inert = false;
     next.setAttribute('aria-hidden', 'false');
     this.current = name;
+    this.syncPortalVisibility();
+  }
+
+  // The Cosmic Games portal button lives only on the main menu: starting a
+  // level, the level grid, settings and every in-game state hide it, and it
+  // returns as soon as the player is back in the menu. (On the mobile gate
+  // it stays visible via the body.is-gated rule in CSS.)
+  syncPortalVisibility() {
+    document.body.classList.toggle('portal-visible', this.current === 'menu');
   }
 
   showMenu() {

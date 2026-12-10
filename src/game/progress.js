@@ -16,8 +16,8 @@ function defaultProgress(levelIds) {
     version: 1,
     unlocked: 1,
     levels,
-    audio: { volume: 0.7, muted: false, music: true, musicVolume: 0.7 },
-    language: 'ru',
+    audio: { volume: 0.5, muted: false, music: true, musicVolume: 0.25 },
+    language: 'en',
   };
 }
 

@@ -4,14 +4,43 @@
  * Every visible string lives here, in both languages, and the DOM is declared
  * with `data-i18n` attributes. `applyTranslations()` walks those attributes, so
  * adding a label to the page cannot silently skip translation: a missing key
- * simply keeps its Russian fallback and is caught by tests/i18n.test.js.
+ * simply keeps its English fallback and is caught by tests/i18n.test.js.
  *
  * Dynamic messages use `{name}` placeholders.
  */
 
 export const LANGUAGES = ['ru', 'en'];
 
-export const DEFAULT_LANGUAGE = 'ru';
+export const DEFAULT_LANGUAGE = 'en';
+
+export const PORTAL_URL = 'https://webpolka.github.io/cosmic-games/';
+
+/** Portal URL carrying the active locale when the portal accepts it. */
+export function portalHref(lang) {
+  const base = PORTAL_URL;
+  return lang === 'ru' || lang === 'en' ? `${base}?lang=${lang}` : base;
+}
+
+/**
+ * Resolves the boot language: an explicit `?lang=` wins, then the saved
+ * preference, then English. Kept pure so it can run before first paint and
+ * be unit-tested without a DOM.
+ */
+export function resolveLanguage(urlLang, savedLang) {
+  if (urlLang === 'ru' || urlLang === 'en') return urlLang;
+  if (savedLang === 'ru' || savedLang === 'en') return savedLang;
+  return DEFAULT_LANGUAGE;
+}
+
+/** Reads a valid `?lang=` value from a URL search string, else null. */
+export function languageFromSearch(search) {
+  try {
+    const value = new URLSearchParams(search ?? '').get('lang');
+    return value === 'ru' || value === 'en' ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export const TRANSLATIONS = {
   ru: {
@@ -111,10 +140,17 @@ export const TRANSLATIONS = {
     retry: 'Повторить',
     nextLevel: 'Следующий стол',
 
+    // --- Portal & fullscreen welcome -------------------------------------
+    goToUniverse: 'Во Вселенную',
+    fullscreenTitle: 'ПОЛНОЭКРАННЫЙ РЕЖИМ',
+    fullscreenText: 'Для наилучшего игрового опыта рекомендуем играть в полноэкранном режиме. Так ничто не будет отвлекать от игры, и вы сможете полностью погрузиться в игровой процесс.',
+    ok: 'ОК',
+
     // --- Desktop-only gate ------------------------------------------------
     gateAria: 'Игра предназначена для компьютеров',
-    gateTitle: 'Эта игра создана для компьютеров',
-    gateText: 'Пожалуйста, откройте игру на компьютере или увеличьте ширину окна браузера, чтобы начать играть.',
+    gateTitle: 'Cosmic Billiards',
+    gateBadge: 'Только для компьютера',
+    gateText: 'Эта игра предназначена для компьютеров и требует управления с помощью клавиатуры и мыши.',
     gateWidth: 'Минимальная ширина — 768 px',
   },
 
@@ -217,9 +253,14 @@ export const TRANSLATIONS = {
 
     // --- Desktop-only gate ------------------------------------------------
     gateAria: 'This game is designed for desktop',
-    gateTitle: 'This game is designed for desktop',
-    gateText: 'Please open the game on a desktop computer or increase your browser window width to start playing.',
+    gateTitle: 'Cosmic Billiards',
+    gateText: 'This game is designed for desktop computers and requires a keyboard and mouse.',
     gateWidth: 'Minimum width — 768 px',
+    gateBadge: 'Desktop Only',
+    goToUniverse: 'Go to Universe',
+    fullscreenTitle: 'FULLSCREEN MODE',
+    fullscreenText: 'For the best gaming experience, we recommend playing in fullscreen mode. It helps you focus on the game and enjoy the experience without distractions.',
+    ok: 'OK',
   },
 };
 
@@ -231,7 +272,7 @@ export function formatMessage(message, params) {
   );
 }
 
-/** Translation lookup: active language, then Russian, then the key itself. */
+/** Translation lookup: active language, then English (default), then the key itself. */
 export function t(lang, key, params) {
   const table = TRANSLATIONS[lang] ?? TRANSLATIONS[DEFAULT_LANGUAGE];
   const message = table?.[key] ?? TRANSLATIONS[DEFAULT_LANGUAGE][key] ?? key;

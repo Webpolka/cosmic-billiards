@@ -56,8 +56,8 @@ export class AudioEngine {
     this.limiter = null;
     this.musicSource = null;
     this.noiseBuffer = null;
-    this.volume = 0.7;
-    this.musicVolume = 0.7;
+    this.volume = 0.5;
+    this.musicVolume = 0.25;
     this.muted = false;
     this.voices = new Map();
     this.lastPlayed = new Map();

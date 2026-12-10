@@ -20,7 +20,8 @@ import { validateLevel } from './game/validateLevel.js';
 import { GameRenderer } from './render/renderer.js';
 import { Starfield } from './render/starfield.js';
 import { Screens } from './ui/screens.js';
-import { applyTranslations, t } from './i18n.js';
+import { applyTranslations, t, resolveLanguage, languageFromSearch, portalHref, DEFAULT_LANGUAGE } from './i18n.js';
+import { loadCdnTracks } from './audio/tracks.js';
 
 const MAX_LEVEL = levelCount();
 const MIN_DESKTOP_WIDTH = 768;
@@ -87,6 +88,13 @@ function boot() {
 
   const audio = new AudioEngine();
   const progress = new Progress(safeStorage(), ACTIVE_LEVELS.map((level) => level.id));
+  // URL locale (set by the early boot script) wins over the saved preference,
+  // which wins over the English default.
+  const bootLang = resolveLanguage(
+    languageFromSearch(window.location.search) ?? document.documentElement.dataset.langBoot,
+    progress.data.language,
+  );
+  if (bootLang !== progress.data.language) progress.setLanguage(bootLang);
   audio.setVolume(progress.data.audio.volume);
   audio.setMuted(progress.data.audio.muted);
 
@@ -95,13 +103,16 @@ function boot() {
     volume: progress.data.audio.musicVolume,
     enabled: progress.data.audio.music,
   });
+  // Centralised playlist: loaded from the shared CDN_TRACKS export; the game
+  // keeps running silently if that module is unreachable (see tracks.js).
+  loadCdnTracks().then((tracks) => { if (tracks.length) music.setTracks(tracks); }).catch(() => {});
 
   const desktopQuery = window.matchMedia(`(min-width: ${MIN_DESKTOP_WIDTH}px)`);
   const fullscreenSupported = typeof document.documentElement.requestFullscreen === 'function';
 
   // The saved language is applied before the first interaction, so a returning
   // player never sees a flash of the other language.
-  applyTranslations(progress.data.language ?? 'ru');
+  applyTranslations(progress.data.language ?? DEFAULT_LANGUAGE);
 
   const starfield = new Starfield(starfieldCanvas, {
     meteorCanvas: document.getElementById('meteors'),
@@ -152,7 +163,7 @@ function boot() {
   // --- Navigation -------------------------------------------------------
 
   function tLang(key, params) {
-    return t(progress.data.language ?? 'ru', key, params);
+    return t(progress.data.language ?? DEFAULT_LANGUAGE, key, params);
   }
 
   function isGated() {
@@ -238,9 +249,23 @@ function boot() {
   }
 
   function setLanguage(lang) {
-    if (lang === progress.data.language) return;
+    if (lang !== 'ru' && lang !== 'en') return;
     progress.setLanguage(lang);
+    // Keep the URL shareable in the chosen language without reloading.
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', lang);
+      window.history.replaceState(window.history.state, '', url);
+    } catch { /* history may be unavailable (e.g. file://) */ }
     screens.applyLanguage();
+    syncPortalLink();
+  }
+
+  function syncPortalLink() {
+    const lang = progress.data.language ?? DEFAULT_LANGUAGE;
+    document.querySelectorAll('.portal-link').forEach((link) => {
+      link.setAttribute('href', portalHref(lang));
+    });
   }
 
   function toggleSound() {
@@ -499,6 +524,9 @@ function boot() {
   function syncDesktopGate() {
     const gated = isGated();
     document.body.classList.toggle('is-gated', gated);
+    // Only the gate may scroll horizontally; mirrored on <html> because the
+    // viewport width is driven by the root scroller (see main.css).
+    document.documentElement.classList.toggle('is-gated', gated);
 
     if (gated) {
       const session = state.session;
@@ -520,6 +548,7 @@ function boot() {
     // If the language was changed on the gate while the level grid was hidden,
     // rebuild it now that its thumbnails have a real size again.
     if (state.screen === 'levels') screens.renderLevelGrid();
+    showFsWelcome();
     syncViewport();
     requestAnimationFrame(syncViewport);
   }
@@ -566,14 +595,54 @@ function boot() {
   window.addEventListener('pointerdown', unlockAudio, { passive: true, capture: true });
   window.addEventListener('keydown', unlockAudio, { capture: true });
 
+  // --- Fullscreen welcome -----------------------------------------------
+  // Offered once per tab (sessionStorage). OK requests fullscreen directly
+  // from the click; a rejection (or no API) just closes the prompt.
+
+  const FS_WELCOME_KEY = 'cosmic-billiards.fsWelcome.v1';
+  const fsWelcome = document.getElementById('fs-welcome');
+  const fsWelcomeOk = document.getElementById('fs-welcome-ok');
+
+  function fsWelcomeSeen() {
+    try { return window.sessionStorage.getItem(FS_WELCOME_KEY) === '1'; } catch { return false; }
+  }
+  function markFsWelcomeSeen() {
+    try { window.sessionStorage.setItem(FS_WELCOME_KEY, '1'); } catch { /* private mode */ }
+  }
+
+  function showFsWelcome() {
+    if (!fsWelcome || fsWelcomeSeen() || isGated()) return;
+    fsWelcome.hidden = false;
+  }
+
+  function dismissFsWelcome(requestFullscreen) {
+    markFsWelcomeSeen();
+    if (fsWelcome) fsWelcome.hidden = true;
+    if (requestFullscreen && fullscreenSupported && !document.fullscreenElement) {
+      try {
+        const result = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch { /* API unavailable: the game stays playable windowed */ }
+    }
+  }
+
+  if (fsWelcomeOk) {
+    fsWelcomeOk.addEventListener('click', () => {
+      audio.unlock();
+      dismissFsWelcome(true);
+    });
+  }
+
   // --- Boot -------------------------------------------------------------
 
+  syncPortalLink();
   screens.setFullscreenSupported(fullscreenSupported);
   screens.updateFullscreenControls(Boolean(document.fullscreenElement));
   screens.updateAudioControls();
   state.screen = 'menu';
   screens.showMenu();
   syncDesktopGate();
+  showFsWelcome();
 
   let lastTimestamp = performance.now();
 

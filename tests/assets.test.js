@@ -1,16 +1,14 @@
 /**
- * The supplied media package must stay complete and wired correctly.
- * These checks are pure filesystem/metadata checks and need no browser.
- *
- * Everything that has to keep a stable URL (icons, logo, manifest, service
- * worker) lives in public/ and is copied to dist root by Vite.
+ * The soundtrack is served from the shared Cosmic Games asset repository.
+ * The playlist itself lives remotely as the `CDN_TRACKS` export; locally we
+ * only verify the wiring (URL, import, injection into MusicPlayer) and that
+ * no duplicate track list was left behind.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { MUSIC_TRACKS, nextTrackIndex } from '../src/audio/musicPlayer.js';
-import { MUSIC_TRACKS as TRACK_URLS } from '../src/audio/tracks.js';
+import { normalizeTracks, nextTrackIndex } from '../src/audio/musicPlayer.js';
 
 const root = new URL('../', import.meta.url);
 const fileSize = (relativePath) => statSync(new URL(relativePath, root)).size;
@@ -23,33 +21,39 @@ const ICONS = [
   'public/assets/icons/android-chrome-192x192.png',
 ];
 
-test('плейлист собран из CDN-треков audio/tracks.js', () => {
-  assert.equal(TRACK_URLS.length, 16, 'в исходном списке шестнадцать треков');
-  assert.equal(MUSIC_TRACKS.length, TRACK_URLS.length);
+const CDN_URL = 'https://cdn.jsdelivr.net/gh/Webpolka/cosmic-game-assets@v2.0.0/exports/cdn-tracks.js';
 
-  const sources = new Set();
-  for (const track of MUSIC_TRACKS) {
-    assert.ok(track.title, 'у трека есть название');
-    assert.match(track.src, /^https:\/\/cdn\.jsdelivr\.net\/.+\/music\/track-\d{2}\.mp3$/);
-    sources.add(track.src);
-  }
-  assert.equal(sources.size, TRACK_URLS.length, 'ссылки не повторяются');
-});
-
-test('музыкальная система использует общий список, а не свои файлы', () => {
-  const player = readFileSync(new URL('src/audio/musicPlayer.js', root), 'utf8');
+test('плейлист загружается из централизованного CDN_TRACKS (v2.0.0)', () => {
   const tracks = readFileSync(new URL('src/audio/tracks.js', root), 'utf8');
-  assert.match(player, /import \{ MUSIC_TRACKS as TRACK_URLS \} from '\.\/tracks\.js'/);
-  assert.match(player, /TRACK_URLS\.map/);
-  assert.match(tracks, /export const MUSIC_TRACKS/);
-  assert.doesNotMatch(player, /assets\/ogg/, 'локальный список больше не дублируется');
-  assert.equal(existsSync(new URL('public/assets/ogg', root)), false, 'неиспользуемые OGG удалены');
+  assert.match(tracks, new RegExp(CDN_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(tracks, /mod\??\.CDN_TRACKS|CDN_TRACKS/);
+  assert.match(tracks, /loadCdnTracks/);
+  // No local duplicate list of mp3 URLs may remain in the shim.
+  assert.doesNotMatch(tracks, /track-\d{2}\.mp3/);
+
+  const main = readFileSync(new URL('src/main.js', root), 'utf8');
+  assert.match(main, /loadCdnTracks\(\)\.then/);
+  assert.match(main, /music\.setTracks\(tracks\)/);
 });
 
-test('очередь композиций зациклена на первую', () => {
-  assert.equal(nextTrackIndex(0, 16), 1);
-  assert.equal(nextTrackIndex(14, 16), 15);
-  assert.equal(nextTrackIndex(15, 16), 0, 'после последней снова первая');
+test('MusicPlayer нормализует CDN-ссылки и играет в порядке очереди', () => {
+  const player = readFileSync(new URL('src/audio/musicPlayer.js', root), 'utf8');
+  assert.match(player, /setTracks\(tracks\)/);
+  assert.doesNotMatch(player, /from '\.\/tracks\.js'/, 'плеер больше не импортирует локальный список');
+
+  const urls = [
+    'https://cdn.jsdelivr.net/gh/Webpolka/cosmic-game-assets@v2.0.0/tracks/track-02.mp3',
+    'https://cdn.jsdelivr.net/gh/Webpolka/cosmic-game-assets@v2.0.0/tracks/track-03.mp3',
+  ];
+  const normalized = normalizeTracks(urls);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].src, urls[0]);
+  assert.equal(normalized[0].title, 'track-02');
+  assert.deepEqual(normalizeTracks(null), []);
+  assert.deepEqual(normalizeTracks([{ src: urls[1], title: 'Custom' }])[0].title, 'Custom');
+
+  assert.equal(nextTrackIndex(0, 15), 1);
+  assert.equal(nextTrackIndex(14, 15), 0, 'после последней снова первая');
   assert.equal(nextTrackIndex(0, 0), 0, 'пустая очередь безопасна');
 });
 

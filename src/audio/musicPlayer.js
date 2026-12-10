@@ -13,21 +13,24 @@
  */
 
 import { clamp } from '../core/math.js';
-import { MUSIC_TRACKS as TRACK_URLS } from './tracks.js';
+
+/** CDN playlist URLs are injected via setTracks() (see tracks.js); empty until loaded. */
+export const MUSIC_TRACKS = Object.freeze([]);
 
 const FADE_IN_SECONDS = 1.6;
 const FADE_OUT_SECONDS = 2.2;
 const FADE_STEP_MS = 16;
 
-/** The supplied CDN playlist, normalised to `{ title, src }` entries. */
-export const MUSIC_TRACKS = Object.freeze(
-  TRACK_URLS.map((src) => ({
-    src,
-    title: (src.split('/').pop() ?? src).replace(/\.[a-z0-9]+$/i, ''),
-  })),
-);
+/** Normalises CDN URLs (or {src,title} entries) to {title,src} objects. */
+export function normalizeTracks(tracks = []) {
+  return Object.freeze((Array.isArray(tracks) ? tracks : []).map((entry) => {
+    const src = typeof entry === 'string' ? entry : entry?.src;
+    const title = typeof entry === 'string' || entry?.title ? (entry.title ?? (String(src).split('/').pop() ?? src).replace(/\.[a-z0-9]+$/i, '')) : (String(src).split('/').pop() ?? src).replace(/\.[a-z0-9]+$/i, '');
+    return { src, title };
+  }).filter((t) => typeof t.src === 'string' && t.src.length > 0));
+}
 
-  /** Pure queue helper: after the last track the first one plays again. */
+/** Pure queue helper: after the last track the first one plays again. */
 export function nextTrackIndex(index, total = MUSIC_TRACKS.length) {
   if (total <= 0) return 0;
   return (index + 1) % total;
@@ -49,8 +52,8 @@ export function shuffleTrackIndices(total, exclude = null) {
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 export class MusicPlayer {
-  constructor({ tracks = MUSIC_TRACKS, volume = 0.7, enabled = true, bus = null } = {}) {
-    this.tracks = tracks;
+  constructor({ tracks = [], volume = 0.25, enabled = true, bus = null } = {}) {
+    this.tracks = normalizeTracks(tracks);
     this.volume = clamp(volume, 0, 1);
     this.enabled = Boolean(enabled);
     this.bus = bus;
@@ -68,6 +71,17 @@ export class MusicPlayer {
     this.blocked = false;
     this.failed = false;
     this.errorStreak = 0;
+  }
+
+  /** Installs the centrally hosted CDN playlist once it has loaded. */
+  setTracks(tracks) {
+    this.tracks = normalizeTracks(tracks);
+    this.index = this.tracks.length ? Math.floor(Math.random() * this.tracks.length) : 0;
+    this.remaining = this.shuffleIndices(this.index);
+    this.errorStreak = 0;
+    this.failed = false;
+    if (this.audio && this.tracks.length) this.loadTrack(this.index);
+    if (this.tracks.length) this.retryIfNeeded();
   }
 
   /** Creates the single <audio> element lazily, on the first playback request. */
